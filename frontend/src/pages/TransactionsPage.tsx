@@ -8,7 +8,7 @@ import { ModalPortal } from '../components/ModalPortal'
 import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
 import { usePreferences } from '../context/PreferencesContext'
 import type { Transaction, TransactionBulkUpdatePayload, TransactionPayload } from '../types/api'
-import { formatMoney, formatNumber, formatTWD, TX_TYPE_LABELS } from '../utils/format'
+import { formatExactMoney, formatExactNumber, TX_TYPE_LABELS } from '../utils/format'
 import { refreshAllPortfolioData } from '../utils/refreshAll'
 
 function cleanDividendNote(note?: string | null): string {
@@ -585,33 +585,33 @@ export const TransactionsPage: React.FC = () => {
                     <td className="px-3 py-3 text-right whitespace-nowrap">
                       {t.tx_type === 'CAPITAL_REDUCTION'
                         ? t.price > 0
-                          ? `退 ${formatMoney(t.price, t.currency, 2)}`
+                          ? `退 ${formatExactMoney(t.price, t.currency)}`
                           : '虧損減資'
                         : t.tx_type === 'MERGER_SWAP'
                           ? t.price > 0
-                            ? `另收 ${formatMoney(t.price, t.currency, 2)}`
+                            ? `另收 ${formatExactMoney(t.price, t.currency)}`
                             : '純換股'
                           : t.price > 0
-                            ? formatMoney(t.price, t.currency, 2)
+                            ? formatExactMoney(t.price, t.currency)
                             : '—'}
                     </td>
                     <td className="px-3 py-3 text-right whitespace-nowrap">
                       {t.tx_type === 'CAPITAL_REDUCTION'
-                        ? `-${formatNumber(t.quantity, 4)}`
-                        : formatNumber(t.quantity, 4)}
+                        ? `-${formatExactNumber(t.quantity)}`
+                        : formatExactNumber(t.quantity)}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.fee > 0 ? maskText(formatMoney(t.fee, t.currency, t.currency === 'USD' ? 2 : 0)) : '—'}
+                      {t.fee > 0 ? maskText(formatExactMoney(t.fee, t.currency)) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.tax > 0 ? maskText(formatMoney(t.tax, t.currency, t.currency === 'USD' ? 2 : 0)) : '—'}
+                      {t.tax > 0 ? maskText(formatExactMoney(t.tax, t.currency)) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.currency === 'USD' ? t.fx_rate.toFixed(2) : '—'}
+                      {t.currency === 'USD' ? formatExactNumber(t.fx_rate) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
-                      {t.loan_amount ? maskText(formatTWD(t.loan_amount)) : ''}
-                      {t.collateral_haircut ? `折數 ${(t.collateral_haircut * 100).toFixed(0)}%` : ''}
+                      {t.loan_amount ? maskText(formatExactMoney(t.loan_amount, 'TWD')) : ''}
+                      {t.collateral_haircut ? `折數 ${formatExactNumber(t.collateral_haircut * 100)}%` : ''}
                       {!t.loan_amount && !t.collateral_haircut ? '—' : ''}
                     </td>
                     <td className="px-3 py-3 text-right whitespace-nowrap">
@@ -688,14 +688,14 @@ export const TransactionsPage: React.FC = () => {
                     <td className="px-4 py-3 text-right text-slate-500 whitespace-nowrap">
                       {d.dividend_type === 'CASH'
                         ? maskText(
-                            `${formatMoney(d.gross_amount, d.currency, 2)} / ${formatMoney(d.tax_amount, d.currency, 2)}`
+                            `${formatExactMoney(d.gross_amount, d.currency)} / ${formatExactMoney(d.tax_amount, d.currency)}`
                           )
                         : '—'}
                     </td>
                     <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap ${pnlText(1)}`}>
                       {d.dividend_type === 'CASH'
-                        ? maskText(formatTWD(d.net_amount_twd))
-                        : `+${formatNumber(d.stock_shares, 2)} 股`}
+                        ? maskText(formatExactMoney(d.net_amount_twd, 'TWD'))
+                        : `+${formatExactNumber(d.stock_shares)} 股`}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500 max-w-xs truncate">
                       {cleanDividendNote(d.note)}

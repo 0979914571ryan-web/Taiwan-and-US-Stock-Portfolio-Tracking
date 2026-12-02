@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react'
-import { Lock, PlusCircle, TrendingDown, Unlock, X } from 'lucide-react'
-import type { HoldingItem, TxType } from '../types/api'
+import { X } from 'lucide-react'
+import type { HoldingItem } from '../types/api'
 import { usePreferences } from '../context/PreferencesContext'
 import { ModalPortal } from './ModalPortal'
 import { formatMoney, formatNumber, formatPct } from '../utils/format'
@@ -9,7 +9,6 @@ interface LotBreakdownModalProps {
   holding: HoldingItem | null
   usdTwdRate?: number
   onClose: () => void
-  onQuickAction: (action: TxType, h: HoldingItem) => void
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -23,7 +22,6 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   holding,
   usdTwdRate = 32.0,
   onClose,
-  onQuickAction,
 }) => {
   const { pnlText, formatVal, displayCurrency } = usePreferences()
 
@@ -131,48 +129,6 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
                 {formatVal(holding.accrued_interest_twd, usdTwdRate)}
               </div>
             </div>
-          </div>
-
-          {/* Quick Actions */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() =>
-                onQuickAction(holding.position_type === 'MARGIN' ? 'MARGIN_BUY' : 'BUY', holding)
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 text-red-600 dark:text-red-400 hover:bg-red-500/25 px-3 py-1.5 text-xs font-semibold transition"
-            >
-              <PlusCircle className="h-3.5 w-3.5" />
-              {holding.position_type === 'MARGIN' ? '融資加碼' : '加碼買進'}
-            </button>
-            {holding.available_qty > 0 && (
-              <button
-                onClick={() =>
-                  onQuickAction(holding.position_type === 'MARGIN' ? 'MARGIN_SELL' : 'SELL', holding)
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 px-3 py-1.5 text-xs font-semibold transition"
-              >
-                <TrendingDown className="h-3.5 w-3.5" />
-                {holding.position_type === 'MARGIN' ? '融資賣出' : '賣出部位'}
-              </button>
-            )}
-            {holding.position_type === 'CASH' && holding.market === 'TW' && holding.available_qty > 0 && (
-              <button
-                onClick={() => onQuickAction('COLLATERAL_SET', holding)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 text-xs font-medium text-white transition"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                設為現股抵繳
-              </button>
-            )}
-            {holding.collateral_locked_qty > 0 && (
-              <button
-                onClick={() => onQuickAction('COLLATERAL_RELEASE', holding)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 px-3 py-1.5 text-xs font-medium transition"
-              >
-                <Unlock className="h-3.5 w-3.5" />
-                解除抵繳
-              </button>
-            )}
           </div>
 
           {/* Lots Table */}

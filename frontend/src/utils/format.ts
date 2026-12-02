@@ -52,6 +52,22 @@ export function formatNumber(val: number, maxDecimals = 2): string {
   return val.toLocaleString('zh-TW', { maximumFractionDigits: maxDecimals })
 }
 
+export function formatExactNumber(val: number, maxDecimals = 8): string {
+  if (!Number.isFinite(val)) return '—'
+  const cleaned = Number(val.toFixed(maxDecimals))
+  return cleaned.toLocaleString('zh-TW', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDecimals,
+  })
+}
+
+export function formatExactMoney(val: number, currency: string, maxDecimals = 8): string {
+  if (!Number.isFinite(val)) return '—'
+  const prefix = currency === 'USD' ? '$' : 'NT$ '
+  const sign = val < 0 ? '-' : ''
+  return `${sign}${prefix}${formatExactNumber(Math.abs(val), maxDecimals)}`
+}
+
 export function formatPct(val: number | null | undefined, showSign = true): string {
   if (val === null || val === undefined) return '—'
   const sign = showSign && val > 0 ? '+' : ''

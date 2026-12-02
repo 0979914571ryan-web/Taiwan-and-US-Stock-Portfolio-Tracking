@@ -1,18 +1,14 @@
 import React, { useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowUpDown, ChevronRight, Lock, Search, Shield } from 'lucide-react'
 import { api } from '../api/client'
 import { LotBreakdownModal } from '../components/LotBreakdownModal'
-import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
 import { usePreferences } from '../context/PreferencesContext'
-import type { HoldingItem, TransactionPayload, TxType } from '../types/api'
 import { formatMoney, formatNumber, formatPct } from '../utils/format'
-import { refreshAllPortfolioData } from '../utils/refreshAll'
 
 type SortKey = 'mv_desc' | 'pnl_desc' | 'ret_desc' | 'day_desc'
 
 export const HoldingsPage: React.FC = () => {
-  const queryClient = useQueryClient()
   const { pnlText, pnlBadge, formatVal, maskText, displayCurrency, refetchIntervalMs } =
     usePreferences()
   const [marketFilter, setMarketFilter] = useState<string>('ALL')
@@ -20,11 +16,6 @@ export const HoldingsPage: React.FC = () => {
   const [sortBy, setSortBy] = useState<SortKey>('mv_desc')
   const [search, setSearch] = useState('')
   const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null)
-
-  const [quickModal, setQuickModal] = useState<{
-    open: boolean
-    prefill?: Partial<TransactionPayload>
-  }>({ open: false })
 
   const { data: summary, isLoading, error } = useQuery({
     queryKey: ['portfolio-summary'],
@@ -42,28 +33,6 @@ export const HoldingsPage: React.FC = () => {
       ) || null
     )
   }, [summary, selectedHoldingKey])
-
-  const { data: defaultAccount } = useQuery({
-    queryKey: ['default-account'],
-    queryFn: () => api.getDefaultAccount(),
-  })
-
-  const { data: accounts = [] } = useQuery({
-    queryKey: ['accounts'],
-    queryFn: () => api.listAccounts(),
-  })
-
-  const recentStocks: StockSuggestion[] = useMemo(() => {
-    const seen = new Set<string>()
-    const list: StockSuggestion[] = []
-    for (const h of summary?.holdings || []) {
-      const sym = h.symbol.toUpperCase()
-      if (seen.has(sym)) continue
-      seen.add(sym)
-      list.push({ symbol: sym, name: h.name || sym, market: h.market })
-    }
-    return list
-  }, [summary])
 
   const filtered = useMemo(() => {
     const list = (summary?.holdings || []).filter((h) => {
@@ -83,43 +52,13 @@ export const HoldingsPage: React.FC = () => {
     })
   }, [summary, marketFilter, posFilter, search, sortBy])
 
-  const handleQuickAction = (action: TxType, h: HoldingItem) => {
-    setSelectedHoldingKey(null)
-    const isTrade = action === 'BUY' || action === 'SELL' || action === 'MARGIN_BUY' || action === 'MARGIN_SELL'
-    setQuickModal({
-      open: true,
-      prefill: {
-        account_id: h.account_id,
-        tx_type: action,
-        market: h.market,
-        symbol: h.symbol,
-        name: h.name,
-        price: isTrade && h.current_price > 0 ? Number(h.current_price.toFixed(2)) : undefined,
-        quantity:
-          action === 'COLLATERAL_SET'
-            ? h.available_qty
-            : action === 'COLLATERAL_RELEASE'
-              ? h.collateral_locked_qty
-              : action === 'SELL' || action === 'MARGIN_SELL'
-                ? h.available_qty
-                : undefined,
-        collateral_haircut: action === 'COLLATERAL_SET' ? 0.7 : undefined,
-      },
-    })
-  }
-
-  const handleSubmitTx = async (payload: TransactionPayload) => {
-    await api.createTransaction(payload)
-    void refreshAllPortfolioData(queryClient)
-  }
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="page-title">持股明細</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            點擊任一持股可展開底層 FIFO 買進批次，快速加碼、賣出、設定或解除現股抵繳
+            點擊任一持股可展開底層 FIFO 買進批次明細
           </p>
         </div>
       </div>
@@ -371,17 +310,6 @@ export const HoldingsPage: React.FC = () => {
         holding={selectedHolding}
         usdTwdRate={summary?.usd_twd_rate}
         onClose={() => setSelectedHoldingKey(null)}
-        onQuickAction={handleQuickAction}
-      />
-
-      <TransactionFormModal
-        open={quickModal.open}
-        accounts={accounts}
-        defaultAccount={defaultAccount}
-        prefill={quickModal.prefill}
-        recentStocks={recentStocks}
-        onClose={() => setQuickModal({ ...quickModal, open: false })}
-        onSubmitTransaction={handleSubmitTx}
       />
     </div>
   )
