@@ -51,6 +51,48 @@ function fileBadgeIcon(f: File) {
   return <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
 }
 
+const MAX_IMAGE_DIM = 1600
+const COMPRESS_TRIGGER_BYTES = 700 * 1024
+
+/** Downscale large screenshots/photos on the client to speed up upload & AI vision parsing. */
+async function compressImageIfNeeded(file: File): Promise<File> {
+  if (!file.type.startsWith('image/') || file.type === 'image/gif') return file
+  if (file.size <= COMPRESS_TRIGGER_BYTES) return file
+  try {
+    const imgUrl = URL.createObjectURL(file)
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image()
+        el.onload = () => resolve(el)
+        el.onerror = reject
+        el.src = imgUrl
+      })
+      const maxSide = Math.max(img.naturalWidth, img.naturalHeight)
+      const scale = maxSide > MAX_IMAGE_DIM ? MAX_IMAGE_DIM / maxSide : 1
+      const targetW = Math.max(1, Math.round(img.naturalWidth * scale))
+      const targetH = Math.max(1, Math.round(img.naturalHeight * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = targetW
+      canvas.height = targetH
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return file
+      ctx.fillStyle = '#FFFFFF'
+      ctx.fillRect(0, 0, targetW, targetH)
+      ctx.drawImage(img, 0, 0, targetW, targetH)
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.85)
+      )
+      if (!blob || blob.size >= file.size) return file
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'screenshot'
+      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' })
+    } finally {
+      URL.revokeObjectURL(imgUrl)
+    }
+  } catch {
+    return file
+  }
+}
+
 export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
   open,
   accounts = [],
@@ -76,6 +118,8 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
   const [result, setResult] = useState<AIParseResponse | null>(null)
   const [rows, setRows] = useState<AIConvertedRow[]>([])
   const [parsing, setParsing] = useState(false)
+  const [parseStage, setParseStage] = useState<string>('')
+  const [elapsedSec, setElapsedSec] = useState<number>(0)
   const [committing, setCommitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [importSuccess, setImportSuccess] = useState<{
@@ -176,6 +220,19 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     setFiles((prev) => prev.filter((_, i) => i !== idx))
   }
 
+  // Live elapsed timer while AI parsing runs so user clearly sees progress
+  useEffect(() => {
+    if (!parsing) {
+      setElapsedSec(0)
+      return
+    }
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [parsing])
+
   const runParse = async () => {
     if (files.length === 0 && !rawText.trim()) {
       setError('請先上傳至少一個檔案（表格、PDF 或截圖），或貼上文字內容')
@@ -187,8 +244,14 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     setRows([])
     setParsing(true)
     try {
+      let preparedFiles = files
+      if (files.some((f) => f.type.startsWith('image/') && f.size > COMPRESS_TRIGGER_BYTES)) {
+        setParseStage('正在最佳化圖片大小以加速辨識...')
+        preparedFiles = await Promise.all(files.map(compressImageIfNeeded))
+      }
+      setParseStage('正在上傳並由 AI 引擎辨識解析中...')
       const res = await api.aiParseTable({
-        files,
+        files: preparedFiles,
         rawText: rawText.trim() || undefined,
         userHint: userHint.trim() || undefined,
         useAi: true,
@@ -197,9 +260,10 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
       setResult(res)
       setRows(res.rows)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 解析失敗')
+      setError(err instanceof Error ? err.message : 'AI 解析失敗，請稍後重試')
     } finally {
       setParsing(false)
+      setParseStage('')
     }
   }
 
@@ -477,9 +541,19 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-purple-600 hover:opacity-95 px-4 py-2 text-xs font-semibold text-white shadow-sm disabled:opacity-50"
               >
                 <Sparkles className={`h-3.5 w-3.5 ${parsing ? 'animate-spin' : ''}`} />
-                {parsing ? 'AI 解析轉換中...' : '開始 AI 辨識轉換'}
+                {parsing ? `AI 解析中 (${elapsedSec}s)...` : '開始 AI 辨識轉換'}
               </button>
             </div>
+
+            {parsing && (
+              <div className="flex items-center gap-2.5 rounded-xl border border-purple-500/25 bg-purple-500/5 px-3.5 py-2.5 text-xs text-purple-600 dark:text-purple-300">
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                <span>
+                  {parseStage || 'AI 引擎解析中...'}（已耗時 {elapsedSec} 秒
+                  {elapsedSec >= 15 ? '，圖片或多筆對帳單通常需 15～45 秒，請稍候' : ''}）
+                </span>
+              </div>
+            )}
 
             {showTextBox && (
               <textarea
@@ -493,8 +567,25 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
           </div>
 
           {error && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
-              {error}
+            <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-3.5 text-xs sm:text-sm text-red-600 dark:text-red-400 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">AI 匯入解析失敗</div>
+                    <div className="leading-relaxed">{error}</div>
+                  </div>
+                </div>
+                {!parsing && (files.length > 0 || rawText.trim()) && (
+                  <button
+                    type="button"
+                    onClick={runParse}
+                    className="shrink-0 rounded-lg border border-red-500/40 bg-white/70 dark:bg-slate-900/60 px-2.5 py-1 text-xs font-semibold hover:bg-red-500/10 transition"
+                  >
+                    重試
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -533,8 +624,21 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
               </div>
 
               {result.warnings.length > 0 && (
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 px-3.5 py-2 text-xs text-amber-600 dark:text-amber-400">
-                  {result.warnings.join(' ')}
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                    rows.length === 0
+                      ? 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400'
+                      : 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    {rows.length === 0 ? '解析未產生任何交易紀錄，原因如下：' : '解析提醒：'}
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5 leading-relaxed">
+                    {result.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 

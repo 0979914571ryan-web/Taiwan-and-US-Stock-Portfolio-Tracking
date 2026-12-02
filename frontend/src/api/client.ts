@@ -57,25 +57,76 @@ export function setActAsUserId(userId: number | null): void {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+interface ExtendedRequestInit extends RequestInit {
+  timeoutMs?: number
+}
+
+async function diagnoseFetchError(path: string, err: unknown, timeoutMs?: number): Promise<Error> {
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    const secs = timeoutMs ? Math.round(timeoutMs / 1000) : 90
+    return new Error(
+      `請求逾時（超過 ${secs} 秒未收到回應）：可能是 AI 模型解析較慢或圖片過大，建議減少單次上傳張數、裁切圖片，或改貼文字／CSV 後重試。`
+    )
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return new Error('目前裝置沒有網路連線，請檢查網路狀態後重試。')
+  }
+  // Probe /api/health briefly to distinguish "backend restarting/sleeping" from "this specific request dropped"
+  if (path !== '/api/health') {
+    try {
+      const ctrl = new AbortController()
+      const timer = window.setTimeout(() => ctrl.abort(), 5000)
+      const probe = await fetch(`${API_BASE}/api/health`, { signal: ctrl.signal })
+      window.clearTimeout(timer)
+      if (probe.ok) {
+        return new Error(
+          '與伺服器連線在處理途中中斷（後端目前正常運作）：可能是上傳檔案過大、AI 解析超時，或網路／代理中斷了連線。建議縮小圖片、減少張數或稍後重試。'
+        )
+      }
+      return new Error(`後端服務暫時異常（健康檢查回傳 HTTP ${probe.status}），請稍等 10～30 秒後重試。`)
+    } catch {
+      return new Error(
+        '無法連線至後端伺服器（可能正在休眠喚醒、剛更新重啟中，或網路環境封鎖了後端網域），請稍等 15～30 秒後再重試。'
+      )
+    }
+  }
+  return new Error('無法連線至後端伺服器，請確認網路連線後稍後重試。')
+}
+
+async function request<T>(path: string, options: ExtendedRequestInit = {}): Promise<T> {
+  const { timeoutMs, ...fetchOptions } = options
   const token = getStoredToken()
   const actAsId = getActAsUserId()
-  const headers = new Headers(options.headers || {})
+  const headers = new Headers(fetchOptions.headers || {})
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)
   }
   if (actAsId !== null && !headers.has('X-Act-As-User-Id')) {
     headers.set('X-Act-As-User-Id', String(actAsId))
   }
-  if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+  if (!(fetchOptions.body instanceof FormData) && fetchOptions.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  })
+  let res: Response
+  let timeoutId: number | undefined
+  const controller = timeoutMs ? new AbortController() : undefined
+  if (controller && timeoutMs) {
+    timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
+  }
+
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...fetchOptions,
+      headers,
+      credentials: 'include',
+      signal: fetchOptions.signal ?? controller?.signal,
+    })
+  } catch (err) {
+    throw await diagnoseFetchError(path, err, timeoutMs)
+  } finally {
+    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+  }
 
   if (res.status === 204) {
     return undefined as T
@@ -91,14 +142,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ) {
       window.dispatchEvent(new CustomEvent('portfolio:unauthorized'))
     }
-    let message = `請求失敗 (${res.status})`
+    const statusHints: Record<number, string> = {
+      413: '上傳檔案超過伺服器大小限制（HTTP 413），請縮小圖片或分批上傳',
+      429: '請求過於頻繁或已達今日上限（HTTP 429），請稍後再試',
+      502: '後端閘道暫時無回應（HTTP 502，伺服器可能正在重啟），請稍等 10 秒後重試',
+      503: '後端服務暫時不可用（HTTP 503，可能正在喚醒中），請稍等 15 秒後重試',
+      504: '後端處理逾時（HTTP 504），請減少單次上傳張數或縮小圖片後重試',
+    }
+    let message = statusHints[res.status] || `請求失敗 (HTTP ${res.status})`
     try {
       const errBody = await res.json()
       if (errBody?.detail) {
         message = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail)
       }
     } catch {
-      // ignore
+      // ignore non-JSON body (e.g. HTML 502/504 page)
     }
     throw new Error(message)
   }
@@ -281,7 +339,11 @@ export const api = {
       fd.append('account_id', String(params.accountId))
     }
     fd.append('use_ai', String(params.useAi ?? true))
-    return request<AIParseResponse>('/api/transactions/import/ai-parse', { method: 'POST', body: fd })
+    return request<AIParseResponse>('/api/transactions/import/ai-parse', {
+      method: 'POST',
+      body: fd,
+      timeoutMs: 95000,
+    })
   },
   aiCommitRows: (rows: AIConvertedRow[], accountId?: number | null) =>
     request<ImportCommitResponse>('/api/transactions/import/ai-commit', {

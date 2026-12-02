@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import date
 from typing import List, Optional
@@ -997,7 +998,8 @@ async def ai_parse_table(
             )
 
     try:
-        return parse_arbitrary_table(
+        return await asyncio.to_thread(
+            parse_arbitrary_table,
             default_account=acct_cfg,
             files=upload_items,
             raw_text=raw_text,
@@ -1008,8 +1010,11 @@ async def ai_parse_table(
             ai_base_url=ai_cfg["base_url"],
             use_ai=use_ai,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"AI 表格解析失敗：{exc}") from exc
+        logger.exception("AI table parse unexpected error: %s", exc)
+        raise HTTPException(status_code=500, detail=f"AI 表格解析發生未預期錯誤：{exc}") from exc
 
 
 @router.post("/import/ai-commit", response_model=ImportCommitResponse)

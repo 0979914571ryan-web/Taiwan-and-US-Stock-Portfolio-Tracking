@@ -1114,24 +1114,62 @@ def _parse_with_openai_compatible(
             {"role": "user", "content": user_content},
         ],
         "temperature": 0.0,
-        "max_tokens": 16384,
+        "max_tokens": 8192,
     }
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
-    with httpx.Client(timeout=120.0) as client:
-        resp = client.post(endpoint, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:250]}")
-        data = resp.json()
+    ai_timeout = httpx.Timeout(connect=15.0, read=75.0, write=20.0, pool=10.0)
+    try:
+        with httpx.Client(timeout=ai_timeout) as client:
+            resp = client.post(endpoint, headers=headers, json=payload)
+    except httpx.ConnectTimeout as exc:
+        raise RuntimeError(
+            "無法連線至 AI 伺服器（連線逾時 15 秒）：AI 端點可能封鎖海外雲端 IP 或暫時無回應"
+        ) from exc
+    except httpx.ReadTimeout as exc:
+        raise RuntimeError(
+            "AI 模型回覆逾時（超過 75 秒）：請減少單次上傳張數、裁切圖片或改貼文字／CSV 後重試"
+        ) from exc
+    except httpx.ConnectError as exc:
+        raise RuntimeError(f"無法連線至 AI 伺服器（網路連線失敗）：{exc}") from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"呼叫 AI 伺服器時發生網路錯誤：{exc}") from exc
 
-    msg = data["choices"][0]["message"]
+    if resp.status_code in (401, 403):
+        raise RuntimeError(f"AI API 金鑰驗證失敗（HTTP {resp.status_code}），請管理員檢查後端 AI_API_KEY 設定")
+    if resp.status_code == 413:
+        raise RuntimeError("傳送給 AI 的圖片或檔案過大（HTTP 413），請減少單次上傳張數或縮小圖片後重試")
+    if resp.status_code == 429:
+        raise RuntimeError("AI 伺服器目前請求過多或額度不足（HTTP 429），請稍候再試")
+    if resp.status_code >= 500:
+        raise RuntimeError(f"AI 伺服器發生內部錯誤（HTTP {resp.status_code}），請稍後再試")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"AI 伺服器拒絕請求（HTTP {resp.status_code}）：{resp.text[:200]}")
+
+    try:
+        data = resp.json()
+    except Exception as exc:
+        raise RuntimeError(f"AI 伺服器回傳非 JSON 內容（HTTP {resp.status_code}）：{resp.text[:160]}") from exc
+
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("AI 伺服器回傳空白結果（choices 為空），請重試或檢查模型設定")
+    msg = choices[0].get("message") or {}
     content = (msg.get("content") or "").strip()
     if not content and msg.get("reasoning_content"):
         content = msg["reasoning_content"]
-    parsed = _AIParsedTable.model_validate_json(_extract_json_object(content))
+    if not content:
+        raise RuntimeError("AI 模型未回傳任何文字內容，請重試或補充提示說明")
+
+    try:
+        parsed = _AIParsedTable.model_validate_json(_extract_json_object(content))
+    except Exception as exc:
+        raise RuntimeError(
+            f"AI 回傳格式無法解析為標準交易 JSON（{type(exc).__name__}），建議上傳更清晰的截圖／CSV 或補充提示後重試"
+        ) from exc
     return _normalize_ai_rows(parsed, default_account), parsed.summary
 
 
@@ -1145,11 +1183,12 @@ def test_ai_provider_connection(
     try:
         if provider == "openai_compatible":
             if not base_url or not base_url.strip():
-                return False, "尚未設定 AI_BASE_URL（請於 backend/.env 填入 API 端點網址）"
+                return False, "尚未設定 AI_BASE_URL（請於後端環境變數填入 API 端點網址）"
             endpoint = base_url.strip().rstrip("/")
             if not endpoint.endswith("/chat/completions"):
                 endpoint = endpoint + "/chat/completions"
-            with httpx.Client(timeout=20.0) as client:
+            test_timeout = httpx.Timeout(connect=10.0, read=15.0, write=10.0, pool=10.0)
+            with httpx.Client(timeout=test_timeout) as client:
                 resp = client.post(
                     endpoint,
                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -1173,6 +1212,10 @@ def test_ai_provider_connection(
         if interaction.output_text:
             return True, f"連線成功！已就緒使用 Gemini 模型 {model or 'gemini-4-hydrogen'}"
         return True, "連線成功！"
+    except httpx.ConnectTimeout:
+        return False, "連線逾時（10 秒）：無法連上 AI 伺服器，可能是端點封鎖雲端 IP 或網路異常"
+    except httpx.ReadTimeout:
+        return False, "AI 伺服器回應逾時（15 秒），請稍後再試"
     except Exception as exc:
         return False, f"連線測試失敗：{exc}"
 
