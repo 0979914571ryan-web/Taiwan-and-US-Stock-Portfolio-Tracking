@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Bar,
   BarChart,
@@ -70,10 +70,11 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     isMetric
   )
 
-  const { data: history, isLoading, error } = useQuery({
+  const { data: history, isLoading, isFetching, error } = useQuery({
     queryKey: ['portfolio-history', range],
     queryFn: () => api.getHistory(range),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
@@ -134,6 +135,9 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
           <div className="flex items-center gap-2 mr-1">
             <BarChart3 className="h-4 w-4 text-blue-500" />
             <h2 className="text-base font-bold">每日損益</h2>
+            {isFetching && history && (
+              <span className="text-[11px] text-slate-400 animate-pulse">更新中…</span>
+            )}
           </div>
 
           <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">

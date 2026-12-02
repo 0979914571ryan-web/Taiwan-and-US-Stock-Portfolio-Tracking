@@ -183,7 +183,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
           default_benchmark_symbol: next.defaultBenchmarkSymbol,
         })
         if (affectsAccounting) {
-          await refreshAllPortfolioData(queryClient)
+          void refreshAllPortfolioData(queryClient)
         }
       } catch (err) {
         console.warn('Failed to sync user preferences to server:', err)

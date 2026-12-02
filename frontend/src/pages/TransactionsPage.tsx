@@ -125,10 +125,13 @@ export const TransactionsPage: React.FC = () => {
 
   const deleteTxMut = useMutation({
     mutationFn: (id: number) => api.deleteTransaction(id),
-    onSuccess: async () => {
+    onSuccess: (_res, deletedId) => {
       setStatusError(null)
-      setStatusNotice('已刪除交易紀錄，並同步更新所有股利與資產資料')
-      await refreshAllPortfolioData(queryClient)
+      setStatusNotice('已刪除交易紀錄，背景同步更新資產與股利資料中')
+      queryClient.setQueriesData<Transaction[]>({ queryKey: ['transactions'] }, (old) =>
+        old ? old.filter((t) => t.id !== deletedId) : old
+      )
+      void refreshAllPortfolioData(queryClient)
     },
     onError: (err) => {
       setStatusNotice(null)
@@ -138,10 +141,13 @@ export const TransactionsPage: React.FC = () => {
 
   const deleteDivMut = useMutation({
     mutationFn: (id: number) => api.deleteDividend(id),
-    onSuccess: async () => {
+    onSuccess: (_res, deletedId) => {
       setStatusError(null)
       setStatusNotice('已刪除股利紀錄')
-      await refreshAllPortfolioData(queryClient)
+      queryClient.setQueryData(['dividends'], (old: typeof dividends | undefined) =>
+        old ? old.filter((d) => d.id !== deletedId) : old
+      )
+      void refreshAllPortfolioData(queryClient)
     },
     onError: (err) => {
       setStatusNotice(null)
@@ -151,10 +157,12 @@ export const TransactionsPage: React.FC = () => {
 
   const deleteAllMut = useMutation({
     mutationFn: () => api.deleteAllTransactions(),
-    onSuccess: async (res) => {
+    onSuccess: (res) => {
       setStatusError(null)
       setStatusNotice(res.message)
-      await refreshAllPortfolioData(queryClient)
+      queryClient.setQueriesData<Transaction[]>({ queryKey: ['transactions'] }, [])
+      queryClient.setQueryData(['dividends'], [])
+      void refreshAllPortfolioData(queryClient)
     },
     onError: (err) => {
       setStatusNotice(null)
@@ -164,13 +172,20 @@ export const TransactionsPage: React.FC = () => {
 
   const handleSubmitTx = async (payload: TransactionPayload, editId?: number) => {
     if (editId) {
-      await api.updateTransaction(editId, payload)
-      setStatusNotice(`已更新 ${payload.symbol} 交易紀錄，並同步刷新所有資產與績效資料`)
+      const updated = await api.updateTransaction(editId, payload)
+      queryClient.setQueriesData<Transaction[]>({ queryKey: ['transactions'] }, (old) =>
+        old ? old.map((t) => (t.id === updated.id ? updated : t)) : [updated]
+      )
+      setStatusNotice(`已更新 ${payload.symbol} 交易紀錄`)
     } else {
-      await api.createTransaction(payload)
-      setStatusNotice(`已新增 ${payload.symbol} 交易紀錄，並同步刷新所有資產與績效資料`)
+      const created = await api.createTransaction(payload)
+      queryClient.setQueriesData<Transaction[]>({ queryKey: ['transactions'] }, (old) =>
+        old ? [created, ...old] : [created]
+      )
+      setStatusNotice(`已新增 ${payload.symbol} 交易紀錄`)
     }
-    await refreshAllPortfolioData(queryClient)
+    // Refresh derived summary/charts in background so the modal closes immediately
+    void refreshAllPortfolioData(queryClient)
   }
 
   // Prune any selected IDs that no longer exist in the transactions list
@@ -235,7 +250,7 @@ export const TransactionsPage: React.FC = () => {
     const res = await api.bulkUpdateTransactions(payload)
     exitBulkMode()
     setStatusNotice(res.message)
-    await refreshAllPortfolioData(queryClient)
+    void refreshAllPortfolioData(queryClient)
   }
 
   const totalCount = transactions.length + dividends.length

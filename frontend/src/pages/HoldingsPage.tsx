@@ -110,7 +110,7 @@ export const HoldingsPage: React.FC = () => {
 
   const handleSubmitTx = async (payload: TransactionPayload) => {
     await api.createTransaction(payload)
-    await refreshAllPortfolioData(queryClient)
+    void refreshAllPortfolioData(queryClient)
   }
 
   return (

@@ -268,8 +268,46 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     }
   }
 
+  const activeAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts[0] ?? null
+
+  const estimateRowFeeTax = (row: AIConvertedRow, acct: Account | null): { fee: number; tax: number } => {
+    if (!acct || !['BUY', 'SELL', 'MARGIN_BUY', 'MARGIN_SELL'].includes(row.tx_type)) {
+      return { fee: 0, tax: 0 }
+    }
+    const notional = Math.max(0, (row.quantity || 0) * (row.price || 0))
+    if (notional <= 0) return { fee: 0, tax: 0 }
+    if ((row.market || 'TW').toUpperCase() === 'TW') {
+      const rawFee = notional * acct.tw_fee_rate * acct.tw_fee_discount
+      const minFee = row.quantity > 0 && row.quantity < 1000 ? acct.tw_odd_lot_min_fee : acct.tw_min_fee
+      const fee = Math.max(minFee, Math.floor(rawFee))
+      const tax =
+        row.tx_type === 'SELL' || row.tx_type === 'MARGIN_SELL'
+          ? Math.floor(notional * (row.is_etf ? 0.001 : 0.003))
+          : 0
+      return { fee, tax }
+    }
+    if (acct.us_fee_free) return { fee: 0, tax: 0 }
+    const fee = Math.round(Math.max(acct.us_min_fee, notional * acct.us_fee_rate) * 100) / 100
+    return { fee, tax: 0 }
+  }
+
   const updateRow = (idx: number, patch: Partial<AIConvertedRow>) => {
-    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch, errors: [] } : r)))
+    setRows((prev) =>
+      prev.map((r, i) => {
+        if (i !== idx) return r
+        const next: AIConvertedRow = { ...r, ...patch, errors: [] }
+        const recalcTriggered =
+          ('tx_type' in patch || 'quantity' in patch || 'price' in patch || 'market' in patch || 'is_etf' in patch) &&
+          !('fee' in patch) &&
+          !('tax' in patch)
+        if (recalcTriggered && activeAccount) {
+          const est = estimateRowFeeTax(next, activeAccount)
+          next.fee = est.fee
+          next.tax = est.tax
+        }
+        return next
+      })
+    )
   }
 
   const removeRow = (idx: number) => {
@@ -521,7 +559,20 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
               {accounts.length > 0 && (
                 <select
                   value={selectedAccountId ?? accounts[0]?.id ?? ''}
-                  onChange={(e) => setSelectedAccountId(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value)
+                    setSelectedAccountId(nextId)
+                    const nextAcct = accounts.find((a) => a.id === nextId) ?? null
+                    if (nextAcct) {
+                      setRows((prev) =>
+                        prev.map((r) => {
+                          if (!['BUY', 'SELL', 'MARGIN_BUY', 'MARGIN_SELL'].includes(r.tx_type)) return r
+                          const est = estimateRowFeeTax(r, nextAcct)
+                          return { ...r, fee: est.fee, tax: est.tax }
+                        })
+                      )
+                    }
+                  }}
                   className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
                   title="匯入所採用的券商費率與帳戶"
                 >

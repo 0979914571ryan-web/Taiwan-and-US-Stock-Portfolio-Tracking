@@ -16,8 +16,8 @@ const ALL_PORTFOLIO_QUERY_KEYS = [
 
 /**
  * Cancel any stale in-flight background polls first (so an older 60s poll can never
- * overwrite freshly mutated data), then invalidate and immediately refetch every
- * portfolio-derived query across the app.
+ * overwrite freshly mutated data), mark all portfolio-derived queries stale, and
+ * immediately refetch ONLY active (currently mounted) queries so button clicks stay instant.
  */
 export async function refreshAllPortfolioData(queryClient: QueryClient): Promise<void> {
   await Promise.all(
@@ -27,7 +27,7 @@ export async function refreshAllPortfolioData(queryClient: QueryClient): Promise
   )
   await Promise.all(
     ALL_PORTFOLIO_QUERY_KEYS.map((queryKey) =>
-      queryClient.invalidateQueries({ queryKey: [...queryKey], refetchType: 'all' })
+      queryClient.invalidateQueries({ queryKey: [...queryKey], refetchType: 'active' })
     )
   )
 }

@@ -1,5 +1,5 @@
 import React from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -77,10 +77,11 @@ export const DashboardPage: React.FC = () => {
     refetchOnWindowFocus: true,
   })
 
-  const { data: history, error: historyError } = useQuery({
+  const { data: history, error: historyError, isFetching: historyFetching } = useQuery({
     queryKey: ['portfolio-history', historyRange],
     queryFn: () => api.getHistory(historyRange),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
@@ -88,7 +89,8 @@ export const DashboardPage: React.FC = () => {
   const { data: realizedStats, error: realizedError } = useQuery({
     queryKey: ['realized-stats', statsGranularity],
     queryFn: () => api.getRealizedStats(statsGranularity),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
@@ -378,6 +380,9 @@ export const DashboardPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="section-title mr-2">資產走勢</h2>
+            {historyFetching && history && (
+              <span className="text-[11px] text-slate-400 animate-pulse">更新中…</span>
+            )}
             <div className="seg">
               {[
                 { key: 'net', label: '淨資產' },

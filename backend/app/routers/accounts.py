@@ -1,10 +1,11 @@
 import logging
+import os
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.auth import get_effective_user
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import Account, Dividend, Transaction, User
 from app.schemas import AccountCreate, AccountRead, AccountUpdate
 from app.services.accounting import calculate_fee_and_tax
@@ -24,6 +25,33 @@ _FEE_FIELDS = (
     "us_fee_rate",
     "us_min_fee",
 )
+
+
+def _run_account_dividend_sync_bg(provider: MarketDataProvider, user_id: int) -> None:
+    db = SessionLocal()
+    try:
+        sync_dividends_from_market(db, provider, user_id=user_id)
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Background dividend sync failed after account tax change (user_id=%s): %s", user_id, exc)
+    finally:
+        db.close()
+
+
+def _schedule_account_dividend_sync(
+    background_tasks: Optional[BackgroundTasks],
+    db: Session,
+    provider: MarketDataProvider,
+    user_id: int,
+) -> None:
+    if os.environ.get("PYTEST_CURRENT_TEST") or background_tasks is None:
+        try:
+            sync_dividends_from_market(db, provider, user_id=user_id)
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Dividend sync failed after tax rate change (user_id=%s): %s", user_id, exc)
+    else:
+        background_tasks.add_task(_run_account_dividend_sync_bg, provider, user_id)
 
 
 def _sync_account_transactions_after_param_change(
@@ -133,6 +161,7 @@ def get_default_account(
 @router.put("/default", response_model=AccountRead)
 def update_default_account(
     payload: AccountUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -167,11 +196,7 @@ def update_default_account(
     db.commit()
     db.refresh(account)
     if tax_changed:
-        try:
-            sync_dividends_from_market(db, provider, user_id=effective_user.id)
-        except Exception as exc:
-            db.rollback()
-            logger.warning("Dividend sync failed after tax rate change (user_id=%s): %s", effective_user.id, exc)
+        _schedule_account_dividend_sync(background_tasks, db, provider, effective_user.id)
     return account
 
 
@@ -219,6 +244,7 @@ def create_account(
 def update_account(
     account_id: int,
     payload: AccountUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -276,11 +302,7 @@ def update_account(
     db.commit()
     db.refresh(account)
     if tax_changed:
-        try:
-            sync_dividends_from_market(db, provider, user_id=effective_user.id)
-        except Exception as exc:
-            db.rollback()
-            logger.warning("Dividend sync failed after account tax change (user_id=%s): %s", effective_user.id, exc)
+        _schedule_account_dividend_sync(background_tasks, db, provider, effective_user.id)
     return account
 
 

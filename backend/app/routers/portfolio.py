@@ -1,13 +1,16 @@
+import hashlib
 import logging
+import os
+import threading
 import time
 from datetime import date, datetime, timedelta
-from typing import Dict, List, Literal, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_effective_user
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import Account, Dividend, Transaction, User
 from app.routers.settings import get_user_preferences
 from app.schemas import (
@@ -26,6 +29,7 @@ from app.services.history import (
     BENCHMARK_PRESETS,
     compute_benchmark_comparison,
     compute_historical_equity_curve,
+    resolve_range_start,
 )
 from app.services.market_data import MarketDataProvider, get_market_data_provider, is_tw_symbol
 from app.services.portfolio_builder import (
@@ -46,6 +50,88 @@ from app.services.tw_calendar import load_tw_non_trading_dates
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 _AUTO_DIV_SYNC_TTL = 600.0  # 10 minutes per user
+
+# Full-range ("ALL") computed history cache: (user_id, fingerprint) -> (ts, full_history, effective_end_date, first_date)
+_FULL_HISTORY_CACHE: Dict[Tuple[int, str], Tuple[float, HistoryResponse, date, date]] = {}
+_FULL_HISTORY_CACHE_LOCK = threading.Lock()
+_FULL_HISTORY_USER_LOCKS: Dict[int, threading.Lock] = {}
+_FULL_HISTORY_TTL = 90.0
+
+
+def _get_history_user_lock(user_id: int) -> threading.Lock:
+    with _FULL_HISTORY_CACHE_LOCK:
+        lock = _FULL_HISTORY_USER_LOCKS.get(user_id)
+        if lock is None:
+            lock = threading.Lock()
+            _FULL_HISTORY_USER_LOCKS[user_id] = lock
+        return lock
+
+
+def _run_summary_dividend_sync_bg(provider: MarketDataProvider, user_id: int) -> None:
+    db = SessionLocal()
+    try:
+        sync_dividends_from_market(db, provider, user_id=user_id)
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Background summary dividend sync failed (user_id=%s): %s", user_id, exc)
+    finally:
+        db.close()
+
+
+def _slice_history_response(
+    full_hist: HistoryResponse,
+    range_key: str,
+    effective_end_date: date,
+    first_date: date,
+) -> HistoryResponse:
+    rk = range_key.upper()
+    display_start = resolve_range_start(rk, effective_end_date, first_date)
+    if rk == "ALL" or display_start <= first_date:
+        return HistoryResponse(
+            range_key=rk,
+            starts_at_inception=True,
+            points=list(full_hist.points),
+        )
+    return HistoryResponse(
+        range_key=rk,
+        starts_at_inception=False,
+        points=[p for p in full_hist.points if p.date >= display_start],
+    )
+
+
+def _compute_history_fingerprint(
+    accounts_orm: List[Account],
+    raw_txs,
+    raw_divs,
+    prefs: Dict[str, object],
+    today: date,
+    after_tw_open: bool,
+    quotes: Dict[str, object],
+    usd_twd: float,
+) -> str:
+    h = hashlib.sha256()
+    h.update(f"d={today.isoformat()}|o={int(after_tw_open)}|fx={usd_twd:.4f}|".encode())
+    h.update(f"p={prefs.get('cost_basis_method')}:{int(bool(prefs.get('include_accrued_interest')))}|".encode())
+    for a in sorted(accounts_orm, key=lambda x: x.id):
+        h.update(
+            f"a:{a.id}:{a.tw_fee_rate}:{a.tw_fee_discount}:{a.tw_min_fee}:{a.tw_odd_lot_min_fee}:"
+            f"{a.us_fee_free}:{a.us_fee_rate}:{a.us_min_fee}:{a.default_margin_rate}:{a.default_pledge_rate};".encode()
+        )
+    for t in sorted(raw_txs, key=lambda x: x.id):
+        h.update(
+            f"t:{t.id}:{t.account_id}:{t.trade_date.isoformat()}:{t.symbol}:{t.market}:{t.tx_type}:"
+            f"{t.quantity}:{t.price}:{t.fee}:{t.tax}:{t.fx_rate}:{t.margin_ratio}:{t.interest_rate}:"
+            f"{t.loan_amount}:{t.target_symbol}:{int(t.is_etf)};".encode()
+        )
+    for d in sorted(raw_divs, key=lambda x: x.id):
+        h.update(
+            f"v:{d.id}:{d.account_id}:{d.pay_date.isoformat()}:{d.symbol}:{d.dividend_type}:"
+            f"{d.net_amount_twd}:{d.stock_shares};".encode()
+        )
+    for sym in sorted(quotes.keys()):
+        q = quotes[sym]
+        h.update(f"q:{sym}:{getattr(q, 'price', 0.0):.6f}:{getattr(q, 'prev_close', 0.0):.6f};".encode())
+    return h.hexdigest()
 
 
 def _load_portfolio_data(
@@ -75,6 +161,7 @@ def _load_portfolio_data(
 
 @router.get("/summary", response_model=PortfolioSummaryResponse)
 def get_portfolio_summary(
+    background_tasks: BackgroundTasks,
     force_refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
@@ -83,11 +170,14 @@ def get_portfolio_summary(
     now_ts = time.time()
     last_ts = get_last_dividend_sync_ts(effective_user.id)
     if force_refresh or (now_ts - last_ts > _AUTO_DIV_SYNC_TTL):
-        try:
-            sync_dividends_from_market(db, provider, user_id=effective_user.id)
-        except Exception as exc:
-            db.rollback()
-            logger.warning("Summary auto dividend sync failed (user_id=%s): %s", effective_user.id, exc)
+        if os.environ.get("PYTEST_CURRENT_TEST") or background_tasks is None:
+            try:
+                sync_dividends_from_market(db, provider, user_id=effective_user.id)
+            except Exception as exc:
+                db.rollback()
+                logger.warning("Summary auto dividend sync failed (user_id=%s): %s", effective_user.id, exc)
+        else:
+            background_tasks.add_task(_run_summary_dividend_sync_bg, provider, effective_user.id)
 
     today = today_taipei()
     accounts, txs, divs = _load_portfolio_data(db, effective_user.id, provider=provider, as_of_date=today)
@@ -144,12 +234,14 @@ def get_portfolio_summary(
 
 @router.post("/refresh", response_model=PortfolioSummaryResponse)
 def refresh_quotes(
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
 ):
     return get_portfolio_summary(
         force_refresh=True,
+        background_tasks=background_tasks,
         db=db,
         provider=provider,
         effective_user=effective_user,
@@ -163,16 +255,17 @@ def get_portfolio_history(
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
 ):
+    range_upper = range.upper()
     accounts_orm = db.query(Account).filter(Account.user_id == effective_user.id).all()
     acct_ids = [a.id for a in accounts_orm]
     accounts = orm_to_account_configs(accounts_orm)
     if not acct_ids:
-        return HistoryResponse(range_key=range.upper(), points=[])
+        return HistoryResponse(range_key=range_upper, points=[])
 
     raw_txs = orm_to_tx_records(db.query(Transaction).filter(Transaction.account_id.in_(acct_ids)).all())
     raw_divs = orm_to_dividend_records(db.query(Dividend).filter(Dividend.account_id.in_(acct_ids)).all())
     if not raw_txs and not raw_divs:
-        return HistoryResponse(range_key=range.upper(), points=[])
+        return HistoryResponse(range_key=range_upper, points=[])
 
     today = today_taipei()
     all_dates = [t.trade_date for t in raw_txs] + [d.pay_date for d in raw_divs]
@@ -185,109 +278,144 @@ def get_portfolio_history(
             tmkt = "TW" if is_tw_symbol(tsym) else "US"
             sym_set.add((tsym, tmkt))
     symbols_with_market = list(sym_set)
-    price_series, fx_series = provider.get_historical_closes(db, symbols_with_market, first_date, today)
-    quotes, usd_twd, _ = provider.get_quotes(symbols_with_market, force_refresh=False)
-
-    # Determine effective end date so pre-market / weekend / holiday sessions do not stamp
-    # yesterday's close onto today and create a bogus 0-P&L bar while 今日漲跌損益 shows the latest session.
-    hist_max_dates = [max(s.keys()) for s in price_series.values() if s]
-    latest_hist_date = max(hist_max_dates) if hist_max_dates else None
-    has_event_today = any(d == today for d in all_dates)
-
-    # Between 00:00-08:59 Asia/Taipei time or on weekends, neither TW (09:00) nor US (21:30/22:30)
-    # has opened a new session for `today` yet (US overnight session belongs to the previous weekday).
-    if not has_event_today and (today.weekday() >= 5 or now_taipei().hour < 9):
-        effective_end_date = max(prev_weekday(today), first_date)
-    else:
-        effective_end_date = today
-
-    # Also roll back to latest_hist_date on weekday holidays when live quotes haven't moved at all
-    if (
-        latest_hist_date is not None
-        and latest_hist_date < effective_end_date
-        and not any(d > latest_hist_date for d in all_dates)
-    ):
-        compared = 0
-        any_moved = False
-        for sym, q in quotes.items():
-            if q.price > 0 and sym in price_series and latest_hist_date in price_series[sym]:
-                compared += 1
-                if abs(q.price - price_series[sym][latest_hist_date]) > 1e-4:
-                    any_moved = True
-                    break
-        if compared > 0 and not any_moved:
-            effective_end_date = latest_hist_date
-
-    # Find immediate prior trading date strictly before effective_end_date to align prev_close accurately
-    prior_hist_dates = [
-        d for s in price_series.values() for d in s.keys() if d < effective_end_date
-    ]
-    if prior_hist_dates:
-        prev_trading_date = max(prior_hist_dates)
-    else:
-        prev_trading_date = prev_weekday(effective_end_date)
-
-    # Check whether US regular session has opened for effective_end_date yet.
-    # If not (e.g. TW daytime/evening 09:00-21:30/22:30 TWT), US quotes still reflect prev_trading_date's
-    # close — keep yesterday's US move on prev_trading_date and carry flat onto effective_end_date (0 today).
-    us_opened_for_end = is_us_regular_session_opened(effective_end_date)
-    sym_market_map = {sym: mkt for sym, mkt in symbols_with_market}
-
-    # Overlay latest live quotes onto effective_end_date and align prev_close on prev_trading_date
-    # so the latest bar of 每日損益 stays synchronized with 今日漲跌損益.
-    for sym, q in quotes.items():
-        if q.price <= 0:
-            continue
-        series = price_series.setdefault(sym, {})
-        is_us = sym_market_map.get(sym, "TW") == "US"
-        if is_us and not us_opened_for_end:
-            if prev_trading_date >= first_date:
-                series[prev_trading_date] = q.price
-            series[effective_end_date] = q.price
-        else:
-            has_prior_hist = any(d < effective_end_date for d in series.keys())
-            if q.prev_close > 0:
-                if not has_prior_hist and first_date <= prev_trading_date:
-                    series[first_date] = q.prev_close
-                # Only backfill prev_trading_date if missing from historical cache
-                # (avoid overwriting real historical closes on ex-dividend dates)
-                if prev_trading_date >= first_date and prev_trading_date not in series:
-                    series[prev_trading_date] = q.prev_close
-            series[effective_end_date] = q.price
-    if usd_twd > 0:
-        fx_series[effective_end_date] = usd_twd
-
-    # Normalize pre-split raw trade inputs to post-split basis using aligned historical closes
-    splits_map, ref_closes = load_splits_and_ref_closes(
-        db, provider, raw_txs, as_of_date=effective_end_date, price_series=price_series
-    )
-    txs, divs = normalize_records_for_splits(
-        raw_txs, raw_divs, splits_map, ref_closes=ref_closes, as_of_date=effective_end_date
-    )
 
     prefs = get_user_preferences(db, effective_user.id)
-    margin_dates = [
-        t.trade_date for t in txs if t.market.upper() == "TW" and t.tx_type.startswith("MARGIN")
-    ]
-    tw_holidays, max_tw_cal_date = (
-        load_tw_non_trading_dates(db, provider=provider, start_date=min(margin_dates), end_date=effective_end_date)
-        if margin_dates
-        else (set(), None)
+    quotes, usd_twd, _ = provider.get_quotes(symbols_with_market, force_refresh=False)
+    after_tw_open = now_taipei().hour >= 9
+    use_cache = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    fp = _compute_history_fingerprint(
+        accounts_orm, raw_txs, raw_divs, prefs, today, after_tw_open, quotes, usd_twd
     )
-    return compute_historical_equity_curve(
-        accounts=accounts,
-        transactions=txs,
-        dividends=divs,
-        price_series=price_series,
-        fx_series=fx_series,
-        range_key=range.upper(),
-        as_of_date=effective_end_date,
-        fallback_fx=usd_twd,
-        cost_basis_method=str(prefs["cost_basis_method"]),
-        include_accrued_interest=bool(prefs["include_accrued_interest"]),
-        tw_non_trading_dates=tw_holidays,
-        max_known_calendar_date=max_tw_cal_date,
-    )
+    cache_key = (effective_user.id, fp)
+
+    if use_cache:
+        now_ts = time.time()
+        with _FULL_HISTORY_CACHE_LOCK:
+            hit = _FULL_HISTORY_CACHE.get(cache_key)
+            if hit is not None and (now_ts - hit[0]) < _FULL_HISTORY_TTL:
+                return _slice_history_response(hit[1], range_upper, hit[2], hit[3])
+
+    user_lock = _get_history_user_lock(effective_user.id)
+    with user_lock:
+        if use_cache:
+            now_ts = time.time()
+            with _FULL_HISTORY_CACHE_LOCK:
+                hit = _FULL_HISTORY_CACHE.get(cache_key)
+                if hit is not None and (now_ts - hit[0]) < _FULL_HISTORY_TTL:
+                    return _slice_history_response(hit[1], range_upper, hit[2], hit[3])
+
+        price_series, fx_series = provider.get_historical_closes(db, symbols_with_market, first_date, today)
+        # Copy series dicts before overlaying live quotes so we never mutate provider's in-memory cache
+        price_series = {k: dict(v) for k, v in price_series.items()}
+        fx_series = dict(fx_series)
+
+        # Determine effective end date so pre-market / weekend / holiday sessions do not stamp
+        # yesterday's close onto today and create a bogus 0-P&L bar while 今日漲跌損益 shows the latest session.
+        hist_max_dates = [max(s.keys()) for s in price_series.values() if s]
+        latest_hist_date = max(hist_max_dates) if hist_max_dates else None
+        has_event_today = any(d == today for d in all_dates)
+
+        # Between 00:00-08:59 Asia/Taipei time or on weekends, neither TW (09:00) nor US (21:30/22:30)
+        # has opened a new session for `today` yet (US overnight session belongs to the previous weekday).
+        if not has_event_today and (today.weekday() >= 5 or not after_tw_open):
+            effective_end_date = max(prev_weekday(today), first_date)
+        else:
+            effective_end_date = today
+
+        # Also roll back to latest_hist_date on weekday holidays when live quotes haven't moved at all
+        if (
+            latest_hist_date is not None
+            and latest_hist_date < effective_end_date
+            and not any(d > latest_hist_date for d in all_dates)
+        ):
+            compared = 0
+            any_moved = False
+            for sym, q in quotes.items():
+                if q.price > 0 and sym in price_series and latest_hist_date in price_series[sym]:
+                    compared += 1
+                    if abs(q.price - price_series[sym][latest_hist_date]) > 1e-4:
+                        any_moved = True
+                        break
+            if compared > 0 and not any_moved:
+                effective_end_date = latest_hist_date
+
+        # Find immediate prior trading date strictly before effective_end_date to align prev_close accurately
+        prior_hist_dates = [
+            d for s in price_series.values() for d in s.keys() if d < effective_end_date
+        ]
+        if prior_hist_dates:
+            prev_trading_date = max(prior_hist_dates)
+        else:
+            prev_trading_date = prev_weekday(effective_end_date)
+
+        # Check whether US regular session has opened for effective_end_date yet.
+        # If not (e.g. TW daytime/evening 09:00-21:30/22:30 TWT), US quotes still reflect prev_trading_date's
+        # close — keep yesterday's US move on prev_trading_date and carry flat onto effective_end_date (0 today).
+        us_opened_for_end = is_us_regular_session_opened(effective_end_date)
+        sym_market_map = {sym: mkt for sym, mkt in symbols_with_market}
+
+        # Overlay latest live quotes onto effective_end_date and align prev_close on prev_trading_date
+        # so the latest bar of 每日損益 stays synchronized with 今日漲跌損益.
+        for sym, q in quotes.items():
+            if q.price <= 0:
+                continue
+            series = price_series.setdefault(sym, {})
+            is_us = sym_market_map.get(sym, "TW") == "US"
+            if is_us and not us_opened_for_end:
+                if prev_trading_date >= first_date:
+                    series[prev_trading_date] = q.price
+                series[effective_end_date] = q.price
+            else:
+                has_prior_hist = any(d < effective_end_date for d in series.keys())
+                if q.prev_close > 0:
+                    if not has_prior_hist and first_date <= prev_trading_date:
+                        series[first_date] = q.prev_close
+                    # Only backfill prev_trading_date if missing from historical cache
+                    # (avoid overwriting real historical closes on ex-dividend dates)
+                    if prev_trading_date >= first_date and prev_trading_date not in series:
+                        series[prev_trading_date] = q.prev_close
+                series[effective_end_date] = q.price
+        if usd_twd > 0:
+            fx_series[effective_end_date] = usd_twd
+
+        # Normalize pre-split raw trade inputs to post-split basis using aligned historical closes
+        splits_map, ref_closes = load_splits_and_ref_closes(
+            db, provider, raw_txs, as_of_date=effective_end_date, price_series=price_series
+        )
+        txs, divs = normalize_records_for_splits(
+            raw_txs, raw_divs, splits_map, ref_closes=ref_closes, as_of_date=effective_end_date
+        )
+
+        margin_dates = [
+            t.trade_date for t in txs if t.market.upper() == "TW" and t.tx_type.startswith("MARGIN")
+        ]
+        tw_holidays, max_tw_cal_date = (
+            load_tw_non_trading_dates(db, provider=provider, start_date=min(margin_dates), end_date=effective_end_date)
+            if margin_dates
+            else (set(), None)
+        )
+        full_hist = compute_historical_equity_curve(
+            accounts=accounts,
+            transactions=txs,
+            dividends=divs,
+            price_series=price_series,
+            fx_series=fx_series,
+            range_key="ALL",
+            as_of_date=effective_end_date,
+            fallback_fx=usd_twd,
+            cost_basis_method=str(prefs["cost_basis_method"]),
+            include_accrued_interest=bool(prefs["include_accrued_interest"]),
+            tw_non_trading_dates=tw_holidays,
+            max_known_calendar_date=max_tw_cal_date,
+        )
+
+        if use_cache:
+            with _FULL_HISTORY_CACHE_LOCK:
+                if len(_FULL_HISTORY_CACHE) > 64:
+                    _FULL_HISTORY_CACHE.clear()
+                _FULL_HISTORY_CACHE[cache_key] = (time.time(), full_hist, effective_end_date, first_date)
+
+        return _slice_history_response(full_hist, range_upper, effective_end_date, first_date)
 
 
 @router.get("/realized-stats", response_model=RealizedStatsResponse)

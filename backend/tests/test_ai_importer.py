@@ -198,3 +198,56 @@ def test_ai_importer_distinguishes_buy_and_sell_across_tricky_formats():
     assert res4.rows[5].symbol == "NVDA" and res4.rows[5].price == 138.0
 
 
+def test_ai_importer_margin_buy_auto_calculates_fee_when_missing_or_zero():
+    from app.schemas import AIConvertedRow
+    from app.services.ai_importer import _finalize_and_validate_row
+
+    acct = _default_acct()
+    # Expected TW fee for 3000 shares @ 175 = 525,000 * 0.001425 * 0.28 = 209.475 -> floor 209
+    expected_fee = 209.0
+
+    # Case A: LLM outputs fee=0 (common when margin screenshot omits fee column)
+    row_zero = AIConvertedRow(
+        trade_date="2025-03-01",
+        symbol="2317",
+        market="TW",
+        tx_type="MARGIN_BUY",
+        quantity=3000.0,
+        price=175.0,
+        fee=0.0,
+        tax=0.0,
+        margin_ratio=0.6,
+    )
+    out_zero = _finalize_and_validate_row(row_zero, acct)
+    assert out_zero.fee == expected_fee
+    assert out_zero.tax == 0.0
+    assert out_zero.interest_rate == acct.default_margin_rate
+
+    # Case B: LLM outputs fee=None
+    row_none = AIConvertedRow(
+        trade_date="2025-03-01",
+        symbol="2317",
+        market="TW",
+        tx_type="MARGIN_BUY",
+        quantity=3000.0,
+        price=175.0,
+        fee=None,
+        tax=None,
+        margin_ratio=0.6,
+    )
+    out_none = _finalize_and_validate_row(row_none, acct)
+    assert out_none.fee == expected_fee
+    assert out_none.interest_rate == acct.default_margin_rate
+
+    # Case C: CSV with explicit fee=0 column for MARGIN_BUY still calculates broker fee
+    csv_zero_fee = """日期,交易別,代號,股數,單價,手續費
+2025-03-01,融資買進,2317,3000,175,0
+"""
+    parsed = parse_arbitrary_table(default_account=acct, raw_text=csv_zero_fee, use_ai=False)
+    assert len(parsed.rows) == 1
+    assert parsed.rows[0].tx_type == "MARGIN_BUY"
+    assert parsed.rows[0].fee == expected_fee
+    assert parsed.rows[0].interest_rate == acct.default_margin_rate
+
+
+

@@ -888,12 +888,18 @@ export const SettingsPage: React.FC = () => {
         savedAcct = await api.createAccount(payload)
         setSelectedBrokerId(savedAcct.id)
         populateBrokerForm(savedAcct)
-        await refreshAllPortfolioData(queryClient)
+        queryClient.setQueryData<Account[]>(['accounts'], (old) =>
+          old ? [...old, savedAcct] : [savedAcct]
+        )
+        void refreshAllPortfolioData(queryClient)
         setParamsMsg(`已建立新券商「${savedAcct.name}」！可在新增交易時直接選用。`)
       } else if (typeof selectedBrokerId === 'number') {
         savedAcct = await api.updateAccount(selectedBrokerId, payload)
         populateBrokerForm(savedAcct)
-        await refreshAllPortfolioData(queryClient)
+        queryClient.setQueryData<Account[]>(['accounts'], (old) =>
+          old ? old.map((a) => (a.id === savedAcct.id ? savedAcct : a)) : [savedAcct]
+        )
+        void refreshAllPortfolioData(queryClient)
         setParamsMsg(
           applyToExisting
             ? `「${trimmedName}」交易參數已儲存，並已同步重算該券商既有歷史交易手續費／利率！`
@@ -902,7 +908,7 @@ export const SettingsPage: React.FC = () => {
       } else {
         savedAcct = await api.updateDefaultAccount(payload)
         populateBrokerForm(savedAcct)
-        await refreshAllPortfolioData(queryClient)
+        void refreshAllPortfolioData(queryClient)
         setParamsMsg(
           applyToExisting
             ? '券商交易參數已儲存，並已同步重算既有歷史交易手續費／利率！'
@@ -932,12 +938,15 @@ export const SettingsPage: React.FC = () => {
     setBrokerDeleting(true)
     try {
       await api.deleteAccount(target.id)
+      queryClient.setQueryData<Account[]>(['accounts'], (old) =>
+        old ? old.filter((a) => a.id !== target.id) : old
+      )
       setDeleteBrokerModal(null)
       loadedBrokerIdRef.current = null
       setSelectedBrokerId(null)
       setSavedSnapshot('')
-      await refreshAllPortfolioData(queryClient)
       setParamsMsg(`已刪除券商「${target.name}」`)
+      void refreshAllPortfolioData(queryClient)
     } catch (err) {
       setDeleteBrokerModal(null)
       setParamsError(err instanceof Error ? err.message : '刪除券商失敗')
@@ -973,7 +982,7 @@ export const SettingsPage: React.FC = () => {
       setBackupMsg({ ok: true, text: res.message })
       setRestoreFile(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
-      await refreshAllPortfolioData(queryClient)
+      void refreshAllPortfolioData(queryClient)
     } catch (err) {
       setBackupMsg({ ok: false, text: err instanceof Error ? err.message : '還原失敗' })
     } finally {
@@ -988,10 +997,12 @@ export const SettingsPage: React.FC = () => {
     setBackupMsg(null)
     try {
       const res = await api.deleteAllTransactions()
+      queryClient.setQueryData(['transactions'], [])
+      queryClient.setQueryData(['dividends'], [])
       setClearModalOpen(false)
       setClearConfirmInput('')
       setBackupMsg({ ok: true, text: res.message })
-      await refreshAllPortfolioData(queryClient)
+      void refreshAllPortfolioData(queryClient)
     } catch (err) {
       setBackupMsg({ ok: false, text: err instanceof Error ? err.message : '清空失敗' })
     } finally {

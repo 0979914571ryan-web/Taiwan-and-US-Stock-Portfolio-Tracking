@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -97,10 +97,11 @@ export const BenchmarkPage: React.FC = () => {
     refetchInterval: refetchIntervalMs,
   })
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: ['portfolio-benchmark', symbol, range, includeDividends],
     queryFn: () => api.getBenchmark(symbol, range, includeDividends),
-    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
@@ -146,6 +147,9 @@ export const BenchmarkPage: React.FC = () => {
             <h1 className="page-title flex items-center gap-2">
               <BarChart3 className="h-6 w-6 text-blue-500" />
               績效對比
+              {isFetching && data && (
+                <span className="text-xs font-normal text-slate-400 animate-pulse">更新中…</span>
+              )}
             </h1>
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
               <ShieldCheck className="h-3.5 w-3.5" />

@@ -109,7 +109,7 @@ export const Layout: React.FC = () => {
       ]
       await Promise.all(
         keysToRefetch.map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey, refetchType: 'all' })
+          queryClient.invalidateQueries({ queryKey, refetchType: 'active' })
         )
       )
       setJustRefreshed(true)

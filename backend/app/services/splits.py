@@ -106,6 +106,9 @@ def load_splits_and_ref_closes(
 
     splits_map: Dict[str, Dict[date, float]] = {}
     for (sym, mkt), first_dt in sym_earliest.items():
+        # A trade dated on or after `today` cannot have a split strictly after `first_dt` and <= `today`
+        if first_dt >= today:
+            continue
         merged: Dict[date, float] = {}
         # Prefer live provider splits first (matches yfinance historical Close basis 1:1)
         if provider is not None and hasattr(provider, "get_split_history"):

@@ -1,15 +1,16 @@
 import asyncio
 import logging
+import os
 from datetime import date
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.auth import check_rate_limit, get_current_user, get_effective_user
 from app.config import get_settings
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.models import Account, AppSetting, Dividend, Transaction, User
 from app.routers.accounts import get_default_account_or_none, require_default_account
 from app.routers.settings import VALID_TX_TYPES, get_effective_ai_config
@@ -75,6 +76,30 @@ def _safe_sync_dividends(db: Session, provider: MarketDataProvider, user_id: int
     except Exception as exc:
         db.rollback()
         logger.warning("Dividend sync failed after transaction change (user_id=%s): %s", user_id, exc)
+
+
+def _run_dividend_sync_bg(provider: MarketDataProvider, user_id: int) -> None:
+    bg_db = SessionLocal()
+    try:
+        sync_dividends_from_market(bg_db, provider, user_id=user_id)
+    except Exception as exc:
+        bg_db.rollback()
+        logger.warning("Background dividend sync failed (user_id=%s): %s", user_id, exc)
+    finally:
+        bg_db.close()
+
+
+def _schedule_dividend_sync(
+    background_tasks: Optional[BackgroundTasks],
+    db: Session,
+    provider: MarketDataProvider,
+    user_id: int,
+) -> None:
+    """Run dividend sync in background after HTTP response in runtime; sync directly in pytest."""
+    if os.environ.get("PYTEST_CURRENT_TEST") or background_tasks is None:
+        _safe_sync_dividends(db, provider, user_id)
+        return
+    background_tasks.add_task(_run_dividend_sync_bg, provider, user_id)
 
 
 def _user_accounts(db: Session, user_id: int) -> List[Account]:
@@ -166,6 +191,7 @@ def list_transactions(
 @router.post("", response_model=TransactionRead, status_code=status.HTTP_201_CREATED)
 def create_transaction(
     payload: TransactionCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -249,7 +275,7 @@ def create_transaction(
 
     db.commit()
     db.refresh(tx)
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     out = TransactionRead.model_validate(tx)
     out.account_name = account.name
     return out
@@ -258,6 +284,7 @@ def create_transaction(
 @router.put("/bulk", response_model=TransactionBulkUpdateResponse)
 def bulk_update_transactions(
     payload: TransactionBulkUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -337,7 +364,7 @@ def bulk_update_transactions(
         raise
 
     db.commit()
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     return TransactionBulkUpdateResponse(
         updated_count=len(txs),
         message=f"已批量更新 {len(txs)} 筆交易紀錄，並同步重算持倉與績效",
@@ -348,6 +375,7 @@ def bulk_update_transactions(
 def update_transaction(
     tx_id: int,
     payload: TransactionUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -437,7 +465,7 @@ def update_transaction(
 
     db.commit()
     db.refresh(tx)
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     account = db.query(Account).filter(Account.id == tx.account_id).first()
     out = TransactionRead.model_validate(tx)
     out.account_name = account.name if account else ""
@@ -474,6 +502,7 @@ def delete_all_transactions(
 @router.delete("/{tx_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_transaction(
     tx_id: int,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -496,7 +525,7 @@ def delete_transaction(
         db.rollback()
         raise
     db.commit()
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     return None
 
 
@@ -740,6 +769,7 @@ async def preview_import(
 
 @router.post("/import/commit", response_model=ImportCommitResponse)
 async def commit_import(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     auto_create_accounts: bool = Query(default=True),
     db: Session = Depends(get_db),
@@ -909,7 +939,7 @@ async def commit_import(
         raise
 
     db.commit()
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     return ImportCommitResponse(
         imported_transactions=imported_tx,
         imported_dividends=imported_div,
@@ -1020,6 +1050,7 @@ async def ai_parse_table(
 @router.post("/import/ai-commit", response_model=ImportCommitResponse)
 def ai_commit_rows(
     payload: AICommitRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
@@ -1160,6 +1191,22 @@ def ai_commit_rows(
                 row.price,
                 is_etf=row.is_etf,
             )
+            resolved_fee = (
+                auto_fee
+                if (row.fee is None or (tx_type in ("BUY", "SELL", "MARGIN_BUY", "MARGIN_SELL") and row.fee <= 0 and auto_fee > 0))
+                else row.fee
+            )
+            resolved_tax = (
+                auto_tax
+                if (row.tax is None or (mkt == "TW" and tx_type in ("SELL", "MARGIN_SELL") and row.tax <= 0 and auto_tax > 0))
+                else row.tax
+            )
+            resolved_interest_rate = row.interest_rate
+            if resolved_interest_rate is None:
+                if tx_type == "MARGIN_BUY":
+                    resolved_interest_rate = acct_cfg.default_margin_rate
+                elif tx_type == "PLEDGE_SET":
+                    resolved_interest_rate = acct_cfg.default_pledge_rate
             tx = Transaction(
                 account_id=target_acct.id,
                 trade_date=td,
@@ -1172,13 +1219,13 @@ def ai_commit_rows(
                 price=row.price,
                 currency=cur,
                 fx_rate=fx,
-                fee=row.fee if row.fee is not None else auto_fee,
-                tax=row.tax if row.tax is not None else auto_tax,
+                fee=resolved_fee,
+                tax=resolved_tax,
                 actual_twd_amount=row.actual_twd_amount,
                 margin_ratio=row.margin_ratio,
                 self_funded_amount=row.self_funded_amount,
                 loan_amount=row.loan_amount,
-                interest_rate=row.interest_rate,
+                interest_rate=resolved_interest_rate,
                 collateral_haircut=row.collateral_haircut,
                 note=row.note or "",
             )
@@ -1193,7 +1240,7 @@ def ai_commit_rows(
         raise
 
     db.commit()
-    _safe_sync_dividends(db, provider, effective_user.id)
+    _schedule_dividend_sync(background_tasks, db, provider, effective_user.id)
     return ImportCommitResponse(
         imported_transactions=imported_tx,
         imported_dividends=imported_div,

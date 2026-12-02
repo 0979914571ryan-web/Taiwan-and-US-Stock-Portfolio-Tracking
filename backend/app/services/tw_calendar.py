@@ -9,13 +9,20 @@ beyond the cached range.
 
 from __future__ import annotations
 
+import os
+import threading
+import time
 from datetime import date, timedelta
-from typing import Optional, Set, Tuple
+from typing import Dict, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.models import MarketPriceCache
 from app.services.market_data import MarketDataProvider
+
+_TW_CAL_CACHE: Dict[Tuple[Optional[date], Optional[date]], Tuple[float, Set[date], Optional[date]]] = {}
+_TW_CAL_LOCK = threading.Lock()
+_TW_CAL_TTL = 600.0  # 10 minutes
 
 
 # Fixed annual Taiwan holidays used only for future dates beyond cached TWSE history
@@ -89,6 +96,15 @@ def load_tw_non_trading_dates(
     If `start_date` precedes the cached `^TWII` span (or cache is empty) and `provider`
     is supplied, fetches and caches `^TWII` history automatically.
     """
+    use_cache = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    cache_key = (start_date, end_date)
+    now_ts = time.time()
+    if use_cache:
+        with _TW_CAL_LOCK:
+            hit = _TW_CAL_CACHE.get(cache_key)
+            if hit is not None and (now_ts - hit[0]) < _TW_CAL_TTL:
+                return set(hit[1]), hit[2]
+
     rows = (
         db.query(MarketPriceCache.price_date)
         .filter(MarketPriceCache.symbol == "^TWII")
@@ -127,5 +143,11 @@ def load_tw_non_trading_dates(
         if cur.weekday() < 5 and cur not in tw_set:
             non_trading.add(cur)
         cur += timedelta(days=1)
+
+    if use_cache:
+        with _TW_CAL_LOCK:
+            if len(_TW_CAL_CACHE) > 32:
+                _TW_CAL_CACHE.clear()
+            _TW_CAL_CACHE[cache_key] = (now_ts, set(non_trading), max_d)
 
     return non_trading, max_d

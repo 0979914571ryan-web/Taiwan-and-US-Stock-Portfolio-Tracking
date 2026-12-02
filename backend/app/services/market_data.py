@@ -369,8 +369,13 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         self._fx_cache: Optional[Tuple[float, float, datetime]] = None
         self._tw_ticker_map: Dict[str, str] = {}  # e.g. "2330" -> "2330.TW" or "6488" -> "6488.TWO"
         self._name_cache: Dict[str, str] = {}
-        self._split_cache: Dict[str, Tuple[float, Dict[date, float]]] = {}
-        self._div_cache: Dict[str, Tuple[float, Dict[date, float]]] = {}
+        # (ts, data_map, fetch_succeeded)
+        self._split_cache: Dict[str, Tuple[float, Dict[date, float], bool]] = {}
+        self._div_cache: Dict[str, Tuple[float, Dict[date, float], bool]] = {}
+        # In-memory historical price cache: cache_key -> (loaded_ts, query_start, end_date, price_map)
+        self._hist_mem_cache: Dict[str, Tuple[float, date, date, Dict[date, float]]] = {}
+        # Cooldown for yfinance history sync per (cache_key, end_date) -> (sync_ts, had_data)
+        self._hist_sync_ts: Dict[Tuple[str, date], Tuple[float, bool]] = {}
         self._tw_fallback = TwseTpexFallbackProvider()
         self._yf_lock = threading.Lock()
 
@@ -593,6 +598,49 @@ class YFinanceMarketDataProvider(MarketDataProvider):
 
         return resolved
 
+    _HIST_MEM_TTL = 300.0         # 5 minutes in-memory cache for DB historical closes
+    _HIST_SYNC_COOLDOWN = 1800.0  # 30 minutes cooldown before re-querying yfinance on holidays/pre-market
+    _HIST_EMPTY_COOLDOWN = 60.0   # 1 minute cooldown when a symbol returned empty history
+
+    def _get_mem_cached_history(
+        self,
+        cache_key: str,
+        query_start: date,
+        end_date: date,
+        now_ts: float,
+    ) -> Optional[Dict[date, float]]:
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return None
+        mem_hit = self._hist_mem_cache.get(cache_key)
+        if mem_hit is None:
+            return None
+        loaded_ts, cov_start, cov_end, data_map = mem_hit
+        if (now_ts - loaded_ts) < self._HIST_MEM_TTL and cov_start <= query_start and cov_end >= end_date:
+            return {d: p for d, p in data_map.items() if query_start <= d <= end_date}
+        return None
+
+    def _store_mem_cached_history(
+        self,
+        cache_key: str,
+        query_start: date,
+        end_date: date,
+        data_map: Dict[date, float],
+        now_ts: float,
+    ) -> None:
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        prev = self._hist_mem_cache.get(cache_key)
+        if prev is not None and (now_ts - prev[0]) < self._HIST_MEM_TTL:
+            merged = dict(prev[3])
+            merged.update(data_map)
+            cov_start = min(prev[1], query_start)
+            cov_end = max(prev[2], end_date)
+            self._hist_mem_cache[cache_key] = (now_ts, cov_start, cov_end, merged)
+        else:
+            if len(self._hist_mem_cache) > 256:
+                self._hist_mem_cache.clear()
+            self._hist_mem_cache[cache_key] = (now_ts, query_start, end_date, dict(data_map))
+
     def _load_and_sync_history(
         self,
         db: Session,
@@ -600,25 +648,34 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         yf_candidates: List[str],
         start_date: date,
         end_date: date,
+        preloaded_cached_map: Optional[Dict[date, float]] = None,
     ) -> Dict[date, float]:
         """
-        Load cached daily closes from DB; download only missing date range from yfinance
+        Load cached daily closes from memory/DB; download only missing date range from yfinance
         and upsert back into `market_price_cache`.
         """
         # Fetch a slightly wider seed window (7 days before start_date) so ffill has a valid first value
         query_start = start_date - timedelta(days=7)
+        now_ts = time.time()
 
-        rows = (
-            db.query(MarketPriceCache)
-            .filter(
-                MarketPriceCache.symbol == cache_key,
-                MarketPriceCache.price_date >= query_start,
-                MarketPriceCache.price_date <= end_date,
+        if preloaded_cached_map is None:
+            mem_map = self._get_mem_cached_history(cache_key, query_start, end_date, now_ts)
+            if mem_map is not None:
+                return mem_map
+
+            rows = (
+                db.query(MarketPriceCache)
+                .filter(
+                    MarketPriceCache.symbol == cache_key,
+                    MarketPriceCache.price_date >= query_start,
+                    MarketPriceCache.price_date <= end_date,
+                )
+                .order_by(MarketPriceCache.price_date.asc())
+                .all()
             )
-            .order_by(MarketPriceCache.price_date.asc())
-            .all()
-        )
-        cached_map: Dict[date, float] = {r.price_date: r.close_price for r in rows}
+            cached_map: Dict[date, float] = {r.price_date: r.close_price for r in rows}
+        else:
+            cached_map = dict(preloaded_cached_map)
 
         # Determine if we need to fetch from yfinance
         need_fetch = False
@@ -639,6 +696,17 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             elif max_cached < prev_wd:
                 need_fetch = True
                 fetch_start = max_cached - timedelta(days=3)
+
+        # Skip redundant yfinance retries during holidays/weekends/pre-market within cooldown window
+        if need_fetch and not os.environ.get("PYTEST_CURRENT_TEST"):
+            sync_info = self._hist_sync_ts.get((cache_key, end_date))
+            if sync_info is not None:
+                last_sync_ts, had_data = sync_info
+                cooldown = self._HIST_SYNC_COOLDOWN if (had_data and cached_map) else self._HIST_EMPTY_COOLDOWN
+                if (now_ts - last_sync_ts) < cooldown and fetch_start > query_start:
+                    need_fetch = False
+                elif not cached_map and (now_ts - last_sync_ts) < self._HIST_EMPTY_COOLDOWN:
+                    need_fetch = False
 
         if need_fetch:
             yf_end = end_date + timedelta(days=1)
@@ -684,6 +752,7 @@ class YFinanceMarketDataProvider(MarketDataProvider):
                                     synchronize_session=False
                                 )
                                 cached_map.clear()
+                                self._hist_mem_cache.pop(cache_key, None)
                                 with self._yf_lock:
                                     full_hist = yf.Ticker(candidate).history(
                                         start=query_start.isoformat(),
@@ -734,6 +803,13 @@ class YFinanceMarketDataProvider(MarketDataProvider):
                     db.rollback()
                     logger.debug("Historical download failed for %s: %s", candidate, exc)
 
+            if len(self._hist_sync_ts) > 512:
+                self._hist_sync_ts.clear()
+            self._hist_sync_ts[(cache_key, end_date)] = (now_ts, bool(cached_map))
+
+        if cached_map:
+            self._store_mem_cached_history(cache_key, query_start, end_date, cached_map, now_ts)
+
         return cached_map
 
     def get_historical_closes(
@@ -745,24 +821,64 @@ class YFinanceMarketDataProvider(MarketDataProvider):
     ) -> Tuple[Dict[str, Dict[date, float]], Dict[date, float]]:
         price_series: Dict[str, Dict[date, float]] = {}
         unique_pairs = {s.strip().upper(): m.upper() for s, m in symbols_with_market}
+        query_start = start_date - timedelta(days=7)
+        now_ts = time.time()
+
+        # 1. Serve any warm symbols directly from in-memory cache; batch-load the rest in ONE DB query
+        all_keys = list(unique_pairs.keys()) + [self.FX_TICKER]
+        mem_hits: Dict[str, Dict[date, float]] = {}
+        db_keys_needed: List[str] = []
+        for key in all_keys:
+            hit = self._get_mem_cached_history(key, query_start, end_date, now_ts)
+            if hit is not None:
+                mem_hits[key] = hit
+            else:
+                db_keys_needed.append(key)
+
+        db_maps: Dict[str, Dict[date, float]] = {k: {} for k in db_keys_needed}
+        if db_keys_needed:
+            rows = (
+                db.query(
+                    MarketPriceCache.symbol,
+                    MarketPriceCache.price_date,
+                    MarketPriceCache.close_price,
+                )
+                .filter(
+                    MarketPriceCache.symbol.in_(db_keys_needed),
+                    MarketPriceCache.price_date >= query_start,
+                    MarketPriceCache.price_date <= end_date,
+                )
+                .order_by(MarketPriceCache.price_date.asc())
+                .all()
+            )
+            for sym_k, p_date, close_p in rows:
+                db_maps.setdefault(sym_k, {})[p_date] = close_p
 
         for sym, mkt in unique_pairs.items():
-            candidates = self.resolve_yf_ticker(sym, mkt)
-            price_series[sym] = self._load_and_sync_history(
+            if sym in mem_hits:
+                price_series[sym] = mem_hits[sym]
+            else:
+                candidates = self.resolve_yf_ticker(sym, mkt)
+                price_series[sym] = self._load_and_sync_history(
+                    db=db,
+                    cache_key=sym,
+                    yf_candidates=candidates,
+                    start_date=start_date,
+                    end_date=end_date,
+                    preloaded_cached_map=db_maps.get(sym, {}),
+                )
+
+        if self.FX_TICKER in mem_hits:
+            fx_series = mem_hits[self.FX_TICKER]
+        else:
+            fx_series = self._load_and_sync_history(
                 db=db,
-                cache_key=sym,
-                yf_candidates=candidates,
+                cache_key=self.FX_TICKER,
+                yf_candidates=[self.FX_TICKER],
                 start_date=start_date,
                 end_date=end_date,
+                preloaded_cached_map=db_maps.get(self.FX_TICKER, {}),
             )
-
-        fx_series = self._load_and_sync_history(
-            db=db,
-            cache_key=self.FX_TICKER,
-            yf_candidates=[self.FX_TICKER],
-            start_date=start_date,
-            end_date=end_date,
-        )
         return price_series, fx_series
 
     def get_benchmark_history(
@@ -808,18 +924,21 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         now_ts = time.time()
         cached = self._div_cache.get(sym)
         if cached is not None:
-            cached_ts, cached_map = cached
-            # Non-empty results cache for 6h; empty results only cache for 30s to avoid poisoning on transient errors
-            ttl = 21600.0 if cached_map else 30.0
+            cached_ts, cached_map, fetch_ok = cached
+            # Successful responses (even empty for non-dividend stocks) cache for 6h;
+            # genuine network failures only cache for 30s to allow fast recovery.
+            ttl = 21600.0 if (fetch_ok or cached_map) else 30.0
             if (now_ts - cached_ts) < ttl:
                 return {d: v for d, v in cached_map.items() if start_date <= d <= end_date}
 
         all_divs: Dict[date, float] = {}
+        fetch_succeeded = False
         candidates = self.resolve_yf_ticker(sym, market)
         for candidate in candidates:
             try:
                 with self._yf_lock:
                     divs = yf.Ticker(candidate).dividends
+                fetch_succeeded = True
                 if divs is not None and not divs.empty:
                     if candidate.endswith(".TW") or candidate.endswith(".TWO"):
                         base = candidate.replace(".TWO", "").replace(".TW", "")
@@ -834,7 +953,7 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             except Exception as exc:
                 logger.debug("yfinance dividend fetch failed for %s: %s", candidate, exc)
 
-        # Persist non-empty results into SQLite cache; fall back to SQLite cache if external API flaked
+        # Persist non-empty results into DB cache; fall back to DB cache if external API flaked
         if db is not None:
             try:
                 if all_divs:
@@ -862,7 +981,7 @@ class YFinanceMarketDataProvider(MarketDataProvider):
                 db.rollback()
                 logger.debug("MarketDividendCache sync error for %s: %s", sym, exc)
 
-        self._div_cache[sym] = (now_ts, all_divs)
+        self._div_cache[sym] = (now_ts, all_divs, fetch_succeeded)
         return {d: v for d, v in all_divs.items() if start_date <= d <= end_date}
 
     def get_split_history(
@@ -877,17 +996,21 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         now_ts = time.time()
         cached = self._split_cache.get(sym)
         if cached is not None:
-            cached_ts, cached_map = cached
-            ttl = 21600.0 if cached_map else 30.0
+            cached_ts, cached_map, fetch_ok = cached
+            # Successful responses (including empty splits for 95%+ stocks) cache for 6h;
+            # genuine network failures only cache for 30s.
+            ttl = 21600.0 if (fetch_ok or cached_map) else 30.0
             if (now_ts - cached_ts) < ttl:
                 return {d: r for d, r in cached_map.items() if start_date <= d <= end_date}
 
         all_splits: Dict[date, float] = {}
+        fetch_succeeded = False
         candidates = self.resolve_yf_ticker(sym, market)
         for candidate in candidates:
             try:
                 with self._yf_lock:
                     splits = yf.Ticker(candidate).splits
+                fetch_succeeded = True
                 if splits is not None and not splits.empty:
                     if candidate.endswith(".TW") or candidate.endswith(".TWO"):
                         base = candidate.replace(".TWO", "").replace(".TW", "")
@@ -902,7 +1025,7 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             except Exception as exc:
                 logger.debug("yfinance split fetch failed for %s: %s", candidate, exc)
 
-        self._split_cache[sym] = (now_ts, all_splits)
+        self._split_cache[sym] = (now_ts, all_splits, fetch_succeeded)
         return {d: r for d, r in all_splits.items() if start_date <= d <= end_date}
 
 

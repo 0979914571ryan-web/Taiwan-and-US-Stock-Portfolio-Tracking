@@ -960,7 +960,7 @@ def _build_ai_prompt(extracted: ExtractedInputs, user_hint: str = "") -> str:
         "6. tx_type 僅能為：BUY, SELL, MARGIN_BUY, MARGIN_SELL, MARGIN_REPAY, "
         "COLLATERAL_SET, COLLATERAL_RELEASE, PLEDGE_SET, PLEDGE_RELEASE, CASH_DIVIDEND, STOCK_DIVIDEND。\n"
         "7. 美股設 market='US', currency='USD'；台股設 market='TW', currency='TWD', fx_rate=1.0。\n"
-        "8. 若原始資料未提供手續費或證交稅，請填 null（系統會依預設費率自動補算）。\n"
+        "8. 若原始資料未提供手續費或證交稅（尤其是融資買進／現股買進截圖未顯示手續費欄位時），fee 與 tax 請務必填 null（切勿填 0），系統會依所選券商折數與低消自動補算。\n"
         f"{hint_block}\n"
         + (f"以下是文字與表格資料內容：\n{combined_text}" if combined_text else "請仔細辨識附帶的圖片／PDF 文件中的所有交易紀錄。")
     )
@@ -1234,14 +1234,17 @@ def _finalize_and_validate_row(row: AIConvertedRow, account: AccountConfig) -> A
             errors.append("股數必須大於 0")
         if row.price <= 0:
             errors.append("單價必須大於 0")
-        if row.fee is None or row.tax is None:
-            calc_fee, calc_tax = calculate_fee_and_tax(
-                account, row.tx_type, row.market, row.quantity, row.price, row.is_etf
-            )
-            if row.fee is None:
-                row.fee = calc_fee
-            if row.tax is None:
-                row.tax = calc_tax
+        calc_fee, calc_tax = calculate_fee_and_tax(
+            account, row.tx_type, row.market, row.quantity, row.price, row.is_etf
+        )
+        # If AI/statement omitted fee or returned 0 on a broker that charges commission (e.g. TW MARGIN_BUY), auto-fill broker fee
+        if row.fee is None or (row.fee <= 0 and calc_fee > 0):
+            row.fee = calc_fee
+        # If sell tax omitted or 0 on TW stocks/ETFs (statutory tax always applies), auto-fill statutory tax
+        if row.tax is None or (row.market.upper() == "TW" and row.tax <= 0 and calc_tax > 0):
+            row.tax = calc_tax
+        if row.tx_type == "MARGIN_BUY" and row.interest_rate is None:
+            row.interest_rate = account.default_margin_rate
     elif row.tx_type == "CASH_DIVIDEND":
         if row.price <= 0 and (row.actual_twd_amount is None or row.actual_twd_amount <= 0):
             errors.append("現金股利缺少金額")
@@ -1258,6 +1261,8 @@ def _finalize_and_validate_row(row: AIConvertedRow, account: AccountConfig) -> A
             errors.append("質押股數必須大於 0")
         if not row.loan_amount or row.loan_amount <= 0:
             errors.append("股票質押請填寫借款金額")
+        if row.interest_rate is None:
+            row.interest_rate = account.default_pledge_rate
         row.fee = row.fee or 0.0
         row.tax = row.tax or 0.0
     else:
