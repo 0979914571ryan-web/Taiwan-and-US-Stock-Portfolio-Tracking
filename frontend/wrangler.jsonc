@@ -1,5 +1,5 @@
 {
-  "name": "stock-portfolio-tracker",
+  "name": "stock-tracker",
   "compatibility_date": "2026-12-02",
   "assets": {
     "directory": "./dist",
