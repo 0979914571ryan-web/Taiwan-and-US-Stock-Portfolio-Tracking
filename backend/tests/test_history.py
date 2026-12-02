@@ -1,0 +1,469 @@
+from datetime import date
+import pytest
+
+from app.services.accounting import AccountConfig, DividendRecord, TxRecord
+from app.services.history import (
+    build_aligned_price_frame,
+    compute_benchmark_comparison,
+    compute_historical_equity_curve,
+)
+
+
+def test_cross_market_holiday_forward_fill():
+    # TW open on Jan 2, closed Jan 3 (holiday simulation), open Jan 6
+    # US open Jan 2, open Jan 3, closed Jan 6 (holiday simulation)
+    price_series = {
+        "2330": {date(2025, 1, 2): 1000.0, date(2025, 1, 6): 1050.0},
+        "NVDA": {date(2025, 1, 2): 130.0, date(2025, 1, 3): 140.0},
+    }
+    df = build_aligned_price_frame(price_series, date(2025, 1, 2), date(2025, 1, 6))
+    assert not df.isna().any().any()
+    # On Jan 3 (TW holiday), 2330 forward-fills from Jan 2 (1000) while NVDA updates to 140
+    assert df.at[date(2025, 1, 3), "2330"] == 1000.0
+    assert df.at[date(2025, 1, 3), "NVDA"] == 140.0
+    # On Jan 6 (US holiday), NVDA forward-fills from Jan 3 (140) while 2330 updates to 1050
+    assert df.at[date(2025, 1, 6), "2330"] == 1050.0
+    assert df.at[date(2025, 1, 6), "NVDA"] == 140.0
+
+
+def test_dynamic_history_recalculation_with_dividends_and_benchmark_alpha():
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+        2: AccountConfig(id=2, name="美股", account_type="US_BROKER", currency="USD", us_fee_free=True),
+    }
+    txs = [
+        # Day 1 (Jan 2): Buy 1000 shares of 2330 @ 1000 (1,000,000 TWD)
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "2330", "台積電", False, 1000, 1000.0, "TWD", 1.0, 0.0, 0.0),
+        # Day 1 (Jan 2): Buy 100 shares of NVDA @ $100, FX 30.0 (300,000 TWD) -> Total invested = 1,300,000
+        TxRecord(2, 2, date(2025, 1, 2), "BUY", "US", "NVDA", "NVIDIA", False, 100, 100.0, "USD", 30.0, 0.0, 0.0),
+    ]
+    divs = [
+        # Jan 6: Cash dividend 65,000 TWD (+5% of 1.3M)
+        DividendRecord(1, 1, date(2025, 1, 6), "CASH", "TW", "2330", "台積電", "TWD", 65000.0, 0.0, 65000.0, 1.0, 65000.0),
+    ]
+    price_series = {
+        "2330": {date(2025, 1, 2): 1000.0, date(2025, 1, 3): 1000.0, date(2025, 1, 6): 1100.0},
+        "NVDA": {date(2025, 1, 2): 100.0, date(2025, 1, 3): 110.0, date(2025, 1, 6): 110.0},
+    }
+    fx_series = {
+        date(2025, 1, 2): 30.0,
+        date(2025, 1, 3): 30.0,
+        date(2025, 1, 6): 30.0,
+    }
+
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=divs,
+        price_series=price_series,
+        fx_series=fx_series,
+        range_key="ALL",
+        as_of_date=date(2025, 1, 6),
+    )
+
+    assert len(hist.points) == 3
+    # Jan 2: MV = 1,300,000, return = 0%
+    assert hist.points[0].total_market_value_twd == pytest.approx(1_300_000.0)
+    assert hist.points[0].return_excl_div_pct == pytest.approx(0.0)
+
+    # Jan 6: 2330 MV = 1,100,000, NVDA MV = 330,000 -> Total MV = 1,430,000
+    # Excl div PnL = +130,000 / 1,300,000 = +10.0%
+    # Incl div PnL = +195,000 / 1,300,000 = +15.0%
+    last = hist.points[-1]
+    assert last.total_market_value_twd == pytest.approx(1_430_000.0)
+    assert last.return_excl_div_pct == pytest.approx(10.0)
+    assert last.return_incl_div_pct == pytest.approx(15.0)
+
+    # Benchmark (^TWII) rose +5% over same period -> Alpha (incl div) = 15% - 5% = +10%
+    bench_prices = {
+        date(2025, 1, 2): 20000.0,
+        date(2025, 1, 3): 20500.0,
+        date(2025, 1, 6): 21000.0,
+    }
+    comp = compute_benchmark_comparison(hist, bench_prices, "^TWII", "ALL", include_dividends=True)
+    assert comp.portfolio_period_return_pct == pytest.approx(15.0)
+    assert comp.benchmark_period_return_pct == pytest.approx(5.0)
+    assert comp.alpha_pct == pytest.approx(10.0)
+    assert comp.methodology == "SHADOW_PORTFOLIO"
+    assert comp.portfolio_final_value_twd == pytest.approx(1_495_000.0)
+    assert comp.shadow_final_value_twd == pytest.approx(1_365_000.0)
+    assert comp.excess_value_twd == pytest.approx(130_000.0)
+    assert comp.cash_flow_events_count == 1
+
+
+def test_twr_is_immune_to_adding_huge_buys_sells_and_leverage_cash_flows():
+    """
+    Rigorous verification: adding a massive new BUY, partial SELL, or PLEDGE/REPAY
+    at market price must NOT artificially inflate or dilute Time-Weighted Return (TWR).
+    """
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Jan 2: Buy 1000 shares of 2330 @ 100 (100,000 TWD)
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "2330", "台積電", False, 1000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        # Jan 6: After 2330 fell -20% to 80, add a HUGE 9,000,000 TWD buy of 0050 @ 180
+        TxRecord(2, 1, date(2025, 1, 6), "BUY", "TW", "0050", "元大台灣50", True, 50000, 180.0, "TWD", 1.0, 0.0, 0.0),
+        # Jan 7: Sell half of 0050 (4,500,000 TWD) at flat price 180 + pledge 2330 for 40,000 loan
+        TxRecord(3, 1, date(2025, 1, 7), "SELL", "TW", "0050", "元大台灣50", True, 25000, 180.0, "TWD", 1.0, 0.0, 0.0),
+        TxRecord(4, 1, date(2025, 1, 7), "PLEDGE_SET", "TW", "2330", "台積電", False, 1000, 0.0, "TWD", 1.0, 0.0, 0.0, loan_amount=40000.0, interest_rate=0.0),
+    ]
+    price_series = {
+        "2330": {
+            date(2025, 1, 2): 100.0,
+            date(2025, 1, 3): 80.0,
+            date(2025, 1, 6): 80.0,
+            date(2025, 1, 7): 80.0,
+            date(2025, 1, 8): 88.0,  # +10%
+        },
+        "0050": {
+            date(2025, 1, 2): 180.0,
+            date(2025, 1, 3): 180.0,
+            date(2025, 1, 6): 180.0,
+            date(2025, 1, 7): 180.0,
+            date(2025, 1, 8): 198.0,  # +10%
+        },
+    }
+    fx_series = {date(2025, 1, 2): 32.0}
+
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series=price_series,
+        fx_series=fx_series,
+        range_key="ALL",
+        as_of_date=date(2025, 1, 8),
+        include_accrued_interest=True,
+    )
+    by_date = {p.date: p for p in hist.points}
+
+    # Jan 2: 0.0%
+    assert by_date[date(2025, 1, 2)].return_incl_div_pct == pytest.approx(0.0)
+    # Jan 3: 2330 drops -20% -> TWR = -20.0%
+    assert by_date[date(2025, 1, 3)].return_incl_div_pct == pytest.approx(-20.0)
+    # Jan 6: Adding a 9,000,000 TWD buy at market price MUST keep TWR at -20.0% (ZERO jump!)
+    assert by_date[date(2025, 1, 6)].return_incl_div_pct == pytest.approx(-20.0)
+    # Jan 7: Selling 4,500,000 TWD & taking 40,000 pledge loan MUST keep TWR at -20.0% (ZERO jump!)
+    assert by_date[date(2025, 1, 7)].return_incl_div_pct == pytest.approx(-20.0)
+    # Jan 8: Both holdings rise +10% (net equity on Jan 7 was 4,540,000; MV rises by 458,000 -> +10.088% on leveraged equity)
+    # Wait: MV on Jan 7 = 80,000 + 4,500,000 = 4,580,000; Debt = 40,000; Equity = 4,540,000.
+    # MV on Jan 8 = 88,000 + 4,950,000 = 5,038,000; Equity = 4,998,000 -> daily return = +458,000 / 4,540,000 = +10.0881%
+    # Compounded NAV = 0.80 * (4,998,000 / 4,540,000) = 0.880705 -> -11.93%
+    expected_final = (0.80 * (4_998_000.0 / 4_540_000.0) - 1.0) * 100.0
+    assert by_date[date(2025, 1, 8)].return_incl_div_pct == pytest.approx(expected_final, abs=0.02)
+
+    # Benchmark comparison should report exact max drawdown = -20.0%
+    bench_prices = {
+        date(2025, 1, 2): 100.0,
+        date(2025, 1, 3): 95.0,
+        date(2025, 1, 6): 96.0,
+        date(2025, 1, 7): 96.0,
+        date(2025, 1, 8): 100.0,
+    }
+    comp = compute_benchmark_comparison(hist, bench_prices, "^TWII", "ALL", include_dividends=True)
+    assert comp.portfolio_max_drawdown_pct == pytest.approx(-20.0)
+    assert comp.benchmark_max_drawdown_pct == pytest.approx(-5.0)
+    assert comp.start_date == date(2025, 1, 2)
+    assert comp.end_date == date(2025, 1, 8)
+    assert comp.trading_days == 5
+
+
+def test_single_etf_portfolio_matches_identical_etf_benchmark_both_excl_and_incl_div():
+    """
+    Holding 100% of 0050 (frictionless) and comparing against Shadow Portfolio 0050.TW
+    must produce 0.00% Alpha and 0.00 TWD excess value for BOTH excl-div and incl-div!
+    When real brokerage fees are paid, Shadow Portfolio truthfully reflects the exact fee drag.
+    """
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs_no_fee = [
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "0050", "元大台灣50", True, 4000.0, 48.5125, "TWD", 1.0, 0.0, 0.0),
+    ]
+    divs = [
+        DividendRecord(1, 1, date(2025, 1, 17), "CASH", "TW", "0050", "元大台灣50", "TWD", 2700.0, 0.0, 2700.0, 1.0, 2700.0),
+    ]
+    prices = {
+        date(2025, 1, 2): 48.5125,
+        date(2025, 1, 16): 50.0,
+        date(2025, 1, 17): 49.5,  # Ex-dividend drop after 0.675/sh payout
+        date(2025, 1, 20): 52.0,
+    }
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs_no_fee,
+        dividends=divs,
+        price_series={"0050": prices},
+        fx_series={date(2025, 1, 2): 32.0},
+        range_key="ALL",
+        as_of_date=date(2025, 1, 20),
+    )
+
+    comp_excl = compute_benchmark_comparison(
+        hist, prices, "0050.TW", "ALL", include_dividends=False
+    )
+    assert comp_excl.methodology == "SHADOW_PORTFOLIO"
+    assert comp_excl.alpha_pct == pytest.approx(0.0, abs=0.01)
+    assert comp_excl.excess_value_twd == pytest.approx(0.0, abs=0.5)
+
+    comp_incl = compute_benchmark_comparison(
+        hist,
+        prices,
+        "0050.TW",
+        "ALL",
+        include_dividends=True,
+        benchmark_dividends={date(2025, 1, 17): 0.675},
+    )
+    assert comp_incl.portfolio_period_return_pct > comp_excl.portfolio_period_return_pct
+    assert comp_incl.benchmark_period_return_pct == pytest.approx(comp_incl.portfolio_period_return_pct, abs=0.01)
+    assert comp_incl.alpha_pct == pytest.approx(0.0, abs=0.01)
+    assert comp_incl.excess_value_twd == pytest.approx(0.0, abs=0.5)
+
+    # With real fee=77.0, real portfolio pays 77 TWD friction vs frictionless shadow ETF -> excess_value_twd = -77.0
+    txs_with_fee = [
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "0050", "元大台灣50", True, 4000.0, 48.5125, "TWD", 1.0, 77.0, 0.0),
+    ]
+    hist_fee = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs_with_fee,
+        dividends=divs,
+        price_series={"0050": prices},
+        fx_series={date(2025, 1, 2): 32.0},
+        range_key="ALL",
+        as_of_date=date(2025, 1, 20),
+    )
+    comp_fee = compute_benchmark_comparison(
+        hist_fee,
+        prices,
+        "0050.TW",
+        "ALL",
+        include_dividends=False,
+    )
+    assert comp_fee.excess_value_twd < 0
+    assert comp_fee.alpha_pct < 0
+
+
+def test_shadow_portfolio_mirrors_uneven_dca_withdrawals_and_subperiod():
+    """
+    Shadow Portfolio Simulation verification:
+    1. Every external TWD cash flow (buy & sell) is mirrored on exact date & TWD amount.
+    2. Adding a huge last-day buy (weight=0) must NOT inflate excess_value_twd or alpha_pct.
+    3. Sub-period windows (e.g. 1M) initialize Shadow Portfolio with opening net_assets_twd.
+    """
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Jan 2: Buy 1000 @ 100 -> CF = +100,000
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "2330", "台積電", False, 1000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        # Feb 3: Add 1000 @ 120 -> CF = +120,000
+        TxRecord(2, 1, date(2025, 2, 3), "BUY", "TW", "2330", "台積電", False, 1000, 120.0, "TWD", 1.0, 0.0, 0.0),
+        # Mar 10: Sell 500 @ 140 -> CF = -70,000 (1500 shares left, occurs mid-1M window)
+        TxRecord(3, 1, date(2025, 3, 10), "SELL", "TW", "2330", "台積電", False, 500, 140.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    stock_prices = {
+        date(2025, 1, 2): 100.0,
+        date(2025, 2, 3): 120.0,
+        date(2025, 3, 3): 125.0,
+        date(2025, 3, 10): 140.0,
+        date(2025, 4, 1): 150.0,
+    }
+    bench_prices = {
+        date(2025, 1, 2): 100.0,
+        date(2025, 2, 3): 100.0,
+        date(2025, 3, 3): 105.0,
+        date(2025, 3, 10): 110.0,
+        date(2025, 4, 1): 110.0,
+    }
+    fx_series = {date(2025, 1, 2): 32.0}
+
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series={"2330": stock_prices},
+        fx_series=fx_series,
+        range_key="ALL",
+        as_of_date=date(2025, 4, 1),
+    )
+    comp = compute_benchmark_comparison(hist, bench_prices, "^TWII", "ALL", include_dividends=False)
+
+    # Exact manual Shadow Portfolio calculation:
+    # Jan 2: +100,000 @ 100 -> 1000 units
+    # Feb 3: +120,000 @ 100 -> +1200 units = 2200 units
+    # Mar 3: -70,000 @ 110 -> -636.363636 units = 1563.636364 units
+    # Apr 1: 1563.636364 * 110 = 172,000.00 TWD
+    # Real Apr 1: 1500 * 150 = 225,000.00 TWD
+    # Net invested: 100,000 + 120,000 - 70,000 = 150,000.00 TWD
+    # Real profit: +75,000; Shadow profit: +22,000; Excess profit: +53,000
+    assert comp.methodology == "SHADOW_PORTFOLIO"
+    assert comp.cash_flow_events_count == 3
+    assert comp.net_invested_twd == pytest.approx(150_000.0, abs=0.5)
+    assert comp.portfolio_final_value_twd == pytest.approx(225_000.0, abs=0.5)
+    assert comp.shadow_final_value_twd == pytest.approx(172_000.0, abs=0.5)
+    assert comp.portfolio_profit_twd == pytest.approx(75_000.0, abs=0.5)
+    assert comp.shadow_profit_twd == pytest.approx(22_000.0, abs=0.5)
+    assert comp.excess_value_twd == pytest.approx(53_000.0, abs=0.5)
+    assert comp.portfolio_xirr_pct is not None and comp.shadow_xirr_pct is not None
+    assert comp.portfolio_xirr_pct > comp.shadow_xirr_pct
+
+    # Adding a huge 1,500,000 TWD BUY on the final day (Apr 1) must NOT inflate excess profit or Alpha!
+    txs_plus_huge_last_day = txs + [
+        TxRecord(4, 1, date(2025, 4, 1), "BUY", "TW", "2330", "台積電", False, 10000, 150.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    hist_huge = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs_plus_huge_last_day,
+        dividends=[],
+        price_series={"2330": stock_prices},
+        fx_series=fx_series,
+        range_key="ALL",
+        as_of_date=date(2025, 4, 1),
+    )
+    comp_huge = compute_benchmark_comparison(hist_huge, bench_prices, "^TWII", "ALL", include_dividends=False)
+    assert comp_huge.excess_value_twd == pytest.approx(comp.excess_value_twd, abs=1.0)
+    assert comp_huge.alpha_pct == pytest.approx(comp.alpha_pct, abs=0.05)
+
+    # Sub-period window (1M: Mar 2 -> Apr 1) starts mid-stream with opening equity (2000 * 120 = 240,000 on Mar 2)
+    hist_1m = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series={"2330": stock_prices},
+        fx_series=fx_series,
+        range_key="1M",
+        as_of_date=date(2025, 4, 1),
+    )
+    assert hist_1m.starts_at_inception is False
+    comp_1m = compute_benchmark_comparison(hist_1m, bench_prices, "^TWII", "1M", include_dividends=False)
+    assert comp_1m.points[0].portfolio_return_pct == pytest.approx(0.0)
+    assert comp_1m.points[0].benchmark_return_pct == pytest.approx(0.0)
+    assert comp_1m.points[0].portfolio_value_twd == pytest.approx(comp_1m.points[0].shadow_value_twd, abs=0.5)
+    assert comp_1m.cash_flow_events_count == 1  # Only the Mar 3 sell occurred inside the 1M window
+
+
+def test_daily_pnl_strips_cash_flows_and_tracks_dividends():
+    """Verify daily_pnl_twd / daily_return_pct strip external buys/sells and separate cash dividends."""
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Day 1 (Mon): Buy 1000 @ 100 (close 100) -> daily_pnl = 0
+        TxRecord(1, 1, date(2025, 1, 6), "BUY", "TW", "2330", "台積電", False, 1000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        # Day 3 (Wed): Add 1000 @ 110 (close 110, prev close 105) -> existing 1000 gained +5,000; new 1000 gained 0 -> daily_pnl = +5,000
+        TxRecord(2, 1, date(2025, 1, 8), "BUY", "TW", "2330", "台積電", False, 1000, 110.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    divs = [
+        # Day 4 (Thu): Cash dividend +3,000 while stock drops from 110 to 108 (-4,000 price move)
+        DividendRecord(1, 1, date(2025, 1, 9), "CASH", "TW", "2330", "台積電", "TWD", 3000.0, 0.0, 3000.0, 1.0, 3000.0, 0.0),
+    ]
+    prices = {
+        date(2025, 1, 6): 100.0,
+        date(2025, 1, 7): 105.0,
+        date(2025, 1, 8): 110.0,
+        date(2025, 1, 9): 108.0,
+    }
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=divs,
+        price_series={"2330": prices},
+        fx_series={date(2025, 1, 6): 32.0},
+        range_key="ALL",
+        as_of_date=date(2025, 1, 9),
+    )
+    by_date = {p.date: p for p in hist.points}
+    assert by_date[date(2025, 1, 6)].daily_pnl_twd == pytest.approx(0.0)
+    assert by_date[date(2025, 1, 7)].daily_pnl_twd == pytest.approx(5000.0)
+    assert by_date[date(2025, 1, 7)].daily_return_pct == pytest.approx(5.0)
+    # Day 3: +110,000 buy inflow must NOT distort daily_pnl_twd!
+    assert by_date[date(2025, 1, 8)].daily_pnl_twd == pytest.approx(5000.0)
+    # Day 4: 2000 * (108 - 110) = -4,000 excl div; -4,000 + 3,000 = -1,000 incl div
+    assert by_date[date(2025, 1, 9)].daily_pnl_twd == pytest.approx(-4000.0)
+    assert by_date[date(2025, 1, 9)].daily_pnl_incl_div_twd == pytest.approx(-1000.0)
+
+
+def test_daily_paper_vs_actual_pnl_separates_fees_tax_and_interest():
+    """Paper daily P&L tracks pure price/FX move; Actual daily P&L deducts fee, tax, and daily interest."""
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Mon Jan 6: Margin buy 1000 @ 100 (fee=40, loan=60,000, rate=6% -> ~10 TWD/day once T+2 settles)
+        TxRecord(
+            1, 1, date(2025, 1, 6), "MARGIN_BUY", "TW", "2330", "台積電", False,
+            1000, 100.0, "TWD", 1.0, 40.0, 0.0,
+            margin_ratio=0.6, self_funded_amount=40040.0, loan_amount=60000.0, interest_rate=0.06,
+        ),
+        # Fri Jan 10: Margin sell 1000 @ 105 (prev close 105 -> 0 price move, fee=42, tax=315)
+        TxRecord(2, 1, date(2025, 1, 10), "MARGIN_SELL", "TW", "2330", "台積電", False, 1000, 105.0, "TWD", 1.0, 42.0, 315.0),
+    ]
+    prices = {
+        date(2025, 1, 6): 100.0,
+        date(2025, 1, 7): 102.0,
+        date(2025, 1, 8): 105.0,
+        date(2025, 1, 9): 105.0,
+        date(2025, 1, 10): 105.0,
+    }
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series={"2330": prices},
+        fx_series={date(2025, 1, 6): 32.0},
+        range_key="ALL",
+        as_of_date=date(2025, 1, 10),
+    )
+    by_date = {p.date: p for p in hist.points}
+    # Day 1: price unchanged -> paper = 0, actual = -40 (fee)
+    assert by_date[date(2025, 1, 6)].daily_paper_pnl_twd == pytest.approx(0.0)
+    assert by_date[date(2025, 1, 6)].daily_pnl_twd == pytest.approx(-40.0)
+    # Day 2: +2,000 price move, no settlement interest yet
+    assert by_date[date(2025, 1, 7)].daily_paper_pnl_twd == pytest.approx(2000.0)
+    # Day 4 (Thu Jan 9, after T+2 Jan 8): price unchanged -> paper = 0, actual < 0 (1 day interest)
+    assert by_date[date(2025, 1, 9)].daily_paper_pnl_twd == pytest.approx(0.0)
+    assert by_date[date(2025, 1, 9)].daily_pnl_twd < 0.0
+    # Day 5 (Fri Jan 10, sell @ 105 = prev close): paper = 0, actual = -(42 + 315 + daily interest)
+    assert by_date[date(2025, 1, 10)].daily_paper_pnl_twd == pytest.approx(0.0)
+    assert by_date[date(2025, 1, 10)].daily_pnl_twd <= -357.0
+
+
+def test_daily_mv_basis_matches_day_change_and_separates_leverage_return():
+    """Verify 帳面市值 (daily_mv_*) matches 今日漲跌損益 unlevered %, while 淨資產 (daily_paper_*) reflects leverage %."""
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Margin buy 1000 @ 100 (self=40,000, loan=60,000 -> 2.5x leverage)
+        TxRecord(
+            1, 1, date(2025, 1, 6), "MARGIN_BUY", "TW", "2330", "台積電", False,
+            1000, 100.0, "TWD", 1.0, 0.0, 0.0,
+            margin_ratio=0.6, self_funded_amount=40000.0, loan_amount=60000.0, interest_rate=0.06,
+        ),
+    ]
+    prices = {
+        date(2025, 1, 6): 100.0,
+        date(2025, 1, 7): 104.0,  # +4% stock move -> +4,000 TWD; unlevered +4.0%, leveraged net equity +10.0%
+    }
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series={"2330": prices},
+        fx_series={date(2025, 1, 6): 32.0},
+        range_key="ALL",
+        as_of_date=date(2025, 1, 7),
+    )
+    by_date = {p.date: p for p in hist.points}
+    day2 = by_date[date(2025, 1, 7)]
+    assert day2.daily_mv_pnl_twd == pytest.approx(4000.0)
+    assert day2.daily_mv_return_pct == pytest.approx(4.0)
+    assert day2.daily_paper_pnl_twd == pytest.approx(4000.0)
+    assert day2.daily_paper_return_pct == pytest.approx(10.0)
+
+
+
+
+
+

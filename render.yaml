@@ -1,0 +1,45 @@
+# Render Blueprint — 免費後端部署配置（搭配 Neon 免費 PostgreSQL + Cloudflare Pages 免費前端）
+# 使用方式：將專案推上 GitHub 後，於 Render 選擇 New -> Blueprint 匯入此 repo 即可自動建立服務。
+services:
+  - type: web
+    name: stock-portfolio-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: ALLOW_PUBLIC_REGISTRATION
+        value: "true"
+      - key: AI_DAILY_LIMIT_PER_USER
+        value: "20"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: "none"
+      - key: QUOTE_CACHE_TTL_SECONDS
+        value: "180"
+      - key: AUTO_REFRESH_QUOTES_SECONDS
+        value: "180"
+      - key: AUTO_SYNC_DIVIDENDS_SECONDS
+        value: "3600"
+      - key: ENABLE_BACKGROUND_SCHEDULER
+        value: "true"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gemini-4-hydrogen

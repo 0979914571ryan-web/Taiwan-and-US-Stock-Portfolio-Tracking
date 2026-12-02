@@ -1,0 +1,914 @@
+"""
+Abstract MarketDataProvider Layer + YFinance Primary + TWSE/TPEX Fallback + Caching.
+
+Features:
+- Abstract `MarketDataProvider` interface for clean extensibility & test mocking.
+- Smart Taiwan ticker mapping: handles listed `.TW`, OTC `.TWO`, US stocks, and `USDTWD=X`.
+- In-memory TTL cache (default 180s) for intraday quotes + manual force_refresh support.
+- Database-backed historical closing price cache (`market_price_cache`) to avoid repeated downloads.
+- TWSE / TPEX public API fallback for Taiwan live quotes when yfinance fails.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+
+import certifi
+import httpx
+import pandas as pd
+
+_TW_SYMBOL_RE = re.compile(r"^\d{4,6}[A-Za-z]?$")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def is_tw_symbol(symbol: str) -> bool:
+    """Return True for Taiwan stocks/ETFs including leading-zero & leveraged codes (e.g. 0050, 00631L, 2330, 6488.TWO)."""
+    sym = symbol.strip().upper()
+    if not sym:
+        return False
+    if sym.endswith(".TW") or sym.endswith(".TWO"):
+        return True
+    return bool(_TW_SYMBOL_RE.match(sym))
+
+
+def _ensure_ascii_ca_bundle() -> None:
+    """
+    On Windows, libcurl (used by curl_cffi inside yfinance) fails with error 77
+    when the virtualenv's certifi cacert.pem path contains non-ASCII characters
+    (e.g. Chinese folder names like 桌面/個人股票資產追蹤).
+    Copying cacert.pem to an ASCII-safe temp path fixes SSL trust anchors cleanly.
+    """
+    ca_path = certifi.where()
+    try:
+        ca_path.encode("ascii")
+        return
+    except UnicodeEncodeError:
+        pass
+
+    target = os.path.join(tempfile.gettempdir(), "stock_tracker_cacert.pem")
+    try:
+        if not os.path.exists(target) or os.path.getsize(target) != os.path.getsize(ca_path):
+            shutil.copyfile(ca_path, target)
+        os.environ.setdefault("CURL_CA_BUNDLE", target)
+        os.environ.setdefault("SSL_CERT_FILE", target)
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", target)
+    except Exception:
+        pass
+
+
+_ensure_ascii_ca_bundle()
+
+import yfinance as yf
+from sqlalchemy.orm import Session
+
+try:
+    yf.set_tz_cache_location(os.path.join(tempfile.gettempdir(), "stock_tracker_yf_tz_cache"))
+except Exception:
+    pass
+
+from app.config import get_settings
+from app.models import MarketDividendCache, MarketPriceCache
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class QuoteData:
+    symbol: str
+    price: float
+    prev_close: float
+    currency: str
+    updated_at: datetime
+    source: str = "yfinance"
+    company_name: str = ""
+
+
+KNOWN_COMPANY_NAMES: Dict[str, str] = {
+    # 台灣常見權值股與 ETF
+    "2330": "台積電",
+    "2317": "鴻海",
+    "2454": "聯發科",
+    "2308": "台達電",
+    "2382": "廣達",
+    "2881": "富邦金",
+    "2882": "國泰金",
+    "2884": "玉山金",
+    "2885": "元大金",
+    "2886": "兆豐金",
+    "2891": "中信金",
+    "2892": "第一金",
+    "2412": "中華電",
+    "2303": "聯電",
+    "3711": "日月光投控",
+    "3231": "緯創",
+    "6669": "緯穎",
+    "2357": "華碩",
+    "2379": "瑞昱",
+    "3008": "大立光",
+    "3034": "聯詠",
+    "2345": "智邦",
+    "2327": "國巨",
+    "2603": "長榮",
+    "2609": "陽明",
+    "2615": "萬海",
+    "1216": "統一",
+    "1301": "台塑",
+    "1303": "南亞",
+    "2002": "中鋼",
+    "0050": "元大台灣50",
+    "0056": "元大高股息",
+    "006208": "富邦台50",
+    "00878": "國泰永續高股息",
+    "00919": "群益台灣精選高息",
+    "00929": "復華台灣科技優息",
+    "00713": "元大台灣高息低波",
+    "00679B": "元大美債20年",
+    "00687B": "國泰20年美債",
+    "00757": "統一FANG+",
+    "00830": "國泰費城半導體",
+    # 美股常見個股與 ETF
+    "NVDA": "NVIDIA",
+    "AAPL": "Apple",
+    "MSFT": "Microsoft",
+    "GOOGL": "Alphabet",
+    "GOOG": "Alphabet",
+    "AMZN": "Amazon",
+    "META": "Meta",
+    "TSLA": "Tesla",
+    "TSM": "台積電 ADR",
+    "AVGO": "Broadcom",
+    "AMD": "AMD",
+    "INTC": "Intel",
+    "NFLX": "Netflix",
+    "PLTR": "Palantir",
+    "ORCL": "Oracle",
+    "CRM": "Salesforce",
+    "ASML": "ASML",
+    "BRK-B": "Berkshire Hathaway",
+    "JPM": "JPMorgan Chase",
+    "V": "Visa",
+    "COST": "Costco",
+    "QQQ": "Invesco QQQ",
+    "VOO": "Vanguard S&P 500",
+    "VTI": "Vanguard Total Stock",
+    "VT": "Vanguard Total World",
+    "SPY": "SPDR S&P 500",
+    "SOXX": "iShares 半導體 ETF",
+    "SMH": "VanEck 半導體 ETF",
+    "SOXQ": "Invesco 半導體 ETF",
+    "SCHD": "Schwab 高股息 ETF",
+    "TLT": "iShares 20年美債",
+}
+
+
+def resolve_known_company_name(symbol: str) -> str:
+    sym = symbol.strip().upper()
+    base = sym.replace(".TWO", "").replace(".TW", "")
+    return KNOWN_COMPANY_NAMES.get(sym) or KNOWN_COMPANY_NAMES.get(base) or ""
+
+
+class MarketDataProvider(ABC):
+    @abstractmethod
+    def get_quotes(
+        self,
+        symbols_with_market: List[Tuple[str, str]],
+        force_refresh: bool = False,
+    ) -> Tuple[Dict[str, QuoteData], float, datetime]:
+        """
+        Return (quotes_by_normalized_symbol, usd_twd_rate, updated_at).
+        `symbols_with_market` is a list of (symbol, market) e.g. [("2330", "TW"), ("NVDA", "US")].
+        """
+
+    @abstractmethod
+    def get_historical_closes(
+        self,
+        db: Session,
+        symbols_with_market: List[Tuple[str, str]],
+        start_date: date,
+        end_date: date,
+    ) -> Tuple[Dict[str, Dict[date, float]], Dict[date, float]]:
+        """
+        Return (historical_closes_by_symbol, historical_usd_twd_fx).
+        """
+
+    @abstractmethod
+    def get_benchmark_history(
+        self,
+        db: Session,
+        benchmark_symbol: str,
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        """Return historical daily close series for a benchmark ticker (e.g. ^TWII, 0050.TW, ^GSPC)."""
+
+    def get_dividend_history(
+        self,
+        symbol: str,
+        market: str,
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        """Return {ex_dividend_date: cash_dividend_per_share} in native currency."""
+        return {}
+
+    def get_split_history(
+        self,
+        symbol: str,
+        market: str,
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        """Return mapping of split effective date -> split ratio (e.g. 4.0 for 1-for-4 split)."""
+        return {}
+
+    def resolve_company_names(self, symbols_with_market: List[Tuple[str, str]]) -> Dict[str, str]:
+        """Resolve display company names for a list of (symbol, market) pairs."""
+        resolved: Dict[str, str] = {}
+        for raw_sym, _ in symbols_with_market:
+            sym = raw_sym.strip().upper()
+            known = resolve_known_company_name(sym)
+            if known:
+                resolved[sym] = known
+        return resolved
+
+    def get_fx_rate_for_date(self, db: Session, target_date: date) -> float:
+        """Return USD/TWD exchange rate on target_date (or nearest prior trading day)."""
+        _, fx_series = self.get_historical_closes(db, [], target_date - timedelta(days=7), target_date)
+        if fx_series:
+            if target_date in fx_series and fx_series[target_date] > 0:
+                return fx_series[target_date]
+            prior = [d for d in fx_series.keys() if d <= target_date and fx_series[d] > 0]
+            if prior:
+                return fx_series[max(prior)]
+            earliest = [d for d in fx_series.keys() if fx_series[d] > 0]
+            if earliest:
+                return fx_series[min(earliest)]
+        _, live_fx, _ = self.get_quotes([], force_refresh=False)
+        return live_fx if live_fx > 0 else 32.2
+
+
+class TwseTpexFallbackProvider:
+    """Fallback live quote fetcher using Taiwan TWSE/TPEX public MIS API."""
+
+    ENDPOINT = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
+
+    def fetch_tw_quotes(self, symbols: List[str]) -> Dict[str, QuoteData]:
+        if not symbols:
+            return {}
+        results: Dict[str, QuoteData] = {}
+        chunk_size = 25
+
+        def _parse_pos(val: Optional[str]) -> float:
+            if not val or val in ("-", ""):
+                return 0.0
+            try:
+                f = float(val)
+                return f if (math.isfinite(f) and f > 0) else 0.0
+            except ValueError:
+                return 0.0
+
+        try:
+            ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+            with httpx.Client(timeout=6.0, verify=ca_bundle) as client:
+                for i in range(0, len(symbols), chunk_size):
+                    batch = symbols[i : i + chunk_size]
+                    clean_codes = []
+                    code_map: Dict[str, str] = {}
+                    for sym in batch:
+                        code = sym.replace(".TWO", "").replace(".TW", "")
+                        clean_codes.append(f"tse_{code}.tw")
+                        clean_codes.append(f"otc_{code}.tw")
+                        code_map[code] = sym
+                    ex_ch = "|".join(clean_codes)
+                    resp = client.get(self.ENDPOINT, params={"ex_ch": ex_ch, "json": "1", "delay": "0"})
+                    if resp.status_code != 200:
+                        continue
+                    payload = resp.json()
+                    now = _utcnow()
+                    for item in payload.get("msgArray", []):
+                        code = item.get("c")
+                        if not code or code not in code_map:
+                            continue
+                        orig_sym = code_map[code]
+                        prev_close = _parse_pos(item.get("y"))
+                        price = _parse_pos(item.get("z"))
+                        if price <= 0:
+                            # Fallback to best bid, best ask, or yesterday close during pre-market / lock
+                            bid = (item.get("b", "") or "").split("_")[0]
+                            ask = (item.get("a", "") or "").split("_")[0]
+                            price = _parse_pos(bid) or _parse_pos(ask) or prev_close
+                        if price > 0:
+                            tw_name = str(item.get("n") or "").strip()
+                            results[orig_sym] = QuoteData(
+                                symbol=orig_sym,
+                                price=price,
+                                prev_close=prev_close if prev_close > 0 else price,
+                                currency="TWD",
+                                updated_at=now,
+                                source="twse_tpex",
+                                company_name=tw_name or resolve_known_company_name(orig_sym),
+                            )
+        except Exception as exc:
+            logger.warning("TWSE/TPEX live quote fetch failed: %s", exc)
+        return results
+
+    def fetch_tw_names(self, symbols: List[str]) -> Dict[str, str]:
+        """Batch-resolve official Traditional Chinese company names from TWSE/TPEX MIS API."""
+        if not symbols:
+            return {}
+        names: Dict[str, str] = {}
+        clean_codes = []
+        code_map: Dict[str, str] = {}
+        for sym in symbols:
+            code = sym.replace(".TWO", "").replace(".TW", "")
+            clean_codes.append(f"tse_{code}.tw")
+            clean_codes.append(f"otc_{code}.tw")
+            code_map[code] = sym
+        try:
+            ex_ch = "|".join(clean_codes)
+            ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+            with httpx.Client(timeout=4.0, verify=ca_bundle) as client:
+                resp = client.get(self.ENDPOINT, params={"ex_ch": ex_ch, "json": "1", "delay": "0"})
+                if resp.status_code != 200:
+                    return {}
+                payload = resp.json()
+                for item in payload.get("msgArray", []):
+                    code = item.get("c")
+                    tw_name = str(item.get("n") or "").strip()
+                    if code and code in code_map and tw_name:
+                        names[code_map[code]] = tw_name
+        except Exception as exc:
+            logger.debug("TWSE/TPEX name lookup failed: %s", exc)
+        return names
+
+
+class YFinanceMarketDataProvider(MarketDataProvider):
+    """Primary MarketDataProvider powered by yfinance with TTL quote cache & DB historical cache."""
+
+    FX_TICKER = "USDTWD=X"
+    DEFAULT_USD_TWD = 32.2
+
+    def __init__(self, ttl_seconds: Optional[int] = None):
+        settings = get_settings()
+        self.ttl_seconds = ttl_seconds if ttl_seconds is not None else settings.quote_cache_ttl_seconds
+        self._quote_cache: Dict[str, Tuple[float, QuoteData]] = {}
+        self._fx_cache: Optional[Tuple[float, float, datetime]] = None
+        self._tw_ticker_map: Dict[str, str] = {}  # e.g. "2330" -> "2330.TW" or "6488" -> "6488.TWO"
+        self._name_cache: Dict[str, str] = {}
+        self._split_cache: Dict[str, Tuple[float, Dict[date, float]]] = {}
+        self._div_cache: Dict[str, Tuple[float, Dict[date, float]]] = {}
+        self._tw_fallback = TwseTpexFallbackProvider()
+        self._yf_lock = threading.Lock()
+
+    def _resolve_company_name_yf(self, sym: str, ticker: yf.Ticker) -> str:
+        known = resolve_known_company_name(sym)
+        if known:
+            return known
+        if sym in self._name_cache:
+            return self._name_cache[sym]
+        try:
+            info = ticker.info or {}
+            nm = str(info.get("shortName") or info.get("longName") or "").strip()
+            if nm:
+                self._name_cache[sym] = nm
+                return nm
+        except Exception:
+            pass
+        return ""
+
+    def resolve_yf_ticker(self, symbol: str, market: str) -> List[str]:
+        sym = symbol.strip().upper()
+        if market.upper() == "US":
+            return [sym]
+        if sym.endswith(".TW") or sym.endswith(".TWO"):
+            return [sym]
+        if sym in self._tw_ticker_map:
+            cached = self._tw_ticker_map[sym]
+            other = f"{sym}.TWO" if cached.endswith(".TW") else f"{sym}.TW"
+            return [cached, other]
+        return [f"{sym}.TW", f"{sym}.TWO"]
+
+    def _fetch_single_yf_quote(self, sym: str, market: str) -> Optional[QuoteData]:
+        candidates = self.resolve_yf_ticker(sym, market)
+        for yf_ticker in candidates:
+            try:
+                price: Optional[float] = None
+                prev_close: Optional[float] = None
+                company_name = ""
+                with self._yf_lock:
+                    ticker = yf.Ticker(yf_ticker)
+                    # Prefer fast_info (real-time / latest market price) because history(period="5d")
+                    # can return NaN for today's unfinished daily bar and lag by 1 trading day.
+                    try:
+                        fi = ticker.fast_info
+                        lp = fi.get("lastPrice")
+                        rp = fi.get("regularMarketPreviousClose") or fi.get("previousClose")
+                        if lp is not None and math.isfinite(float(lp)) and float(lp) > 0:
+                            price = float(lp)
+                        if rp is not None and math.isfinite(float(rp)) and float(rp) > 0:
+                            prev_close = float(rp)
+                    except Exception:
+                        pass
+
+                    if price is None or prev_close is None:
+                        hist = ticker.history(period="5d", auto_adjust=False)
+                        if hist is not None and not hist.empty and "Close" in hist.columns:
+                            closes = hist["Close"].dropna()
+                            if not closes.empty:
+                                if price is None:
+                                    price = float(closes.iloc[-1])
+                                if prev_close is None:
+                                    prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else price
+
+                    if price is not None and price > 0:
+                        company_name = self._resolve_company_name_yf(sym, ticker)
+
+                if price is not None and price > 0:
+                    if market.upper() == "TW" and not (sym.endswith(".TW") or sym.endswith(".TWO")):
+                        self._tw_ticker_map[sym] = yf_ticker
+                    return QuoteData(
+                        symbol=sym,
+                        price=price,
+                        prev_close=prev_close if (prev_close is not None and prev_close > 0) else price,
+                        currency="USD" if market.upper() == "US" else "TWD",
+                        updated_at=_utcnow(),
+                        source="yfinance",
+                        company_name=company_name,
+                    )
+            except Exception as exc:
+                logger.debug("yfinance quote error for %s: %s", yf_ticker, exc)
+        return None
+
+    def get_usd_twd_rate(self, force_refresh: bool = False) -> Tuple[float, datetime]:
+        now_ts = time.time()
+        if not force_refresh and self._fx_cache is not None:
+            cached_ts, cached_rate, cached_dt = self._fx_cache
+            if now_ts - cached_ts < self.ttl_seconds:
+                return cached_rate, cached_dt
+
+        try:
+            rate: Optional[float] = None
+            with self._yf_lock:
+                ticker = yf.Ticker(self.FX_TICKER)
+                try:
+                    lp = ticker.fast_info.get("lastPrice")
+                    if lp is not None and math.isfinite(float(lp)) and float(lp) > 0:
+                        rate = float(lp)
+                except Exception:
+                    pass
+                if rate is None:
+                    hist = ticker.history(period="5d", auto_adjust=False)
+                    if hist is not None and not hist.empty and "Close" in hist.columns:
+                        closes = hist["Close"].dropna()
+                        if not closes.empty:
+                            rate = float(closes.iloc[-1])
+            if rate is not None and rate > 0:
+                dt = _utcnow()
+                self._fx_cache = (now_ts, rate, dt)
+                return rate, dt
+        except Exception as exc:
+            logger.warning("Failed to fetch USDTWD=X from yfinance: %s", exc)
+
+        if self._fx_cache is not None:
+            return self._fx_cache[1], self._fx_cache[2]
+        return self.DEFAULT_USD_TWD, _utcnow()
+
+    def get_quotes(
+        self,
+        symbols_with_market: List[Tuple[str, str]],
+        force_refresh: bool = False,
+    ) -> Tuple[Dict[str, QuoteData], float, datetime]:
+        now_ts = time.time()
+        results: Dict[str, QuoteData] = {}
+
+        # Deduplicate
+        unique_pairs: Dict[str, str] = {}
+        for sym, mkt in symbols_with_market:
+            unique_pairs[sym.strip().upper()] = mkt.upper()
+
+        to_fetch: List[Tuple[str, str]] = []
+        for sym, mkt in unique_pairs.items():
+            cached = self._quote_cache.get(sym)
+            if not force_refresh and cached is not None and (now_ts - cached[0] < self.ttl_seconds):
+                results[sym] = cached[1]
+            else:
+                to_fetch.append((sym, mkt))
+
+        # For TW stocks/ETFs: fetch from official TWSE/TPEX MIS API FIRST (batch, ~0.2s, exact live/close price + Chinese name).
+        # Any TW symbols missed by TWSE/TPEX will fall through to yfinance fast_info below.
+        tw_to_fetch = [sym for sym, mkt in to_fetch if mkt == "TW"]
+        remaining_fetch: List[Tuple[str, str]] = []
+        if tw_to_fetch:
+            tw_quotes = self._tw_fallback.fetch_tw_quotes(tw_to_fetch)
+            for sym, q in tw_quotes.items():
+                if q.company_name:
+                    self._name_cache[sym] = q.company_name
+                self._quote_cache[sym] = (now_ts, q)
+                results[sym] = q
+            for sym, mkt in to_fetch:
+                if mkt != "TW" or sym not in results:
+                    remaining_fetch.append((sym, mkt))
+        else:
+            remaining_fetch = to_fetch
+
+        # Fetch US stocks & any TW symbols missed by TWSE/TPEX via yfinance fast_info
+        for sym, mkt in remaining_fetch:
+            q = self._fetch_single_yf_quote(sym, mkt)
+            if q is not None:
+                self._quote_cache[sym] = (now_ts, q)
+                results[sym] = q
+            elif sym in self._quote_cache:
+                results[sym] = self._quote_cache[sym][1]
+
+        usd_twd, fx_dt = self.get_usd_twd_rate(force_refresh=force_refresh)
+        latest_dt = max((q.updated_at for q in results.values()), default=fx_dt)
+        latest_dt = max(latest_dt, fx_dt)
+        return results, usd_twd, latest_dt
+
+    def resolve_company_names(self, symbols_with_market: List[Tuple[str, str]]) -> Dict[str, str]:
+        resolved: Dict[str, str] = {}
+        missing_tw: List[str] = []
+        missing_us: List[str] = []
+        seen: set[str] = set()
+
+        for raw_sym, raw_mkt in symbols_with_market:
+            sym = raw_sym.strip().upper()
+            mkt = (raw_mkt or "TW").upper()
+            if not sym or sym in seen:
+                continue
+            seen.add(sym)
+
+            known = resolve_known_company_name(sym)
+            if known:
+                resolved[sym] = known
+                self._name_cache[sym] = known
+                continue
+            cached_name = self._name_cache.get(sym)
+            if cached_name and cached_name.upper() != sym:
+                resolved[sym] = cached_name
+                continue
+            cached_q = self._quote_cache.get(sym)
+            if cached_q and cached_q[1].company_name and cached_q[1].company_name.upper() != sym:
+                resolved[sym] = cached_q[1].company_name
+                self._name_cache[sym] = cached_q[1].company_name
+                continue
+
+            if mkt == "TW":
+                missing_tw.append(sym)
+            else:
+                missing_us.append(sym)
+
+        if missing_tw:
+            try:
+                tw_quotes = self._tw_fallback.fetch_tw_quotes(missing_tw)
+                for sym, q in tw_quotes.items():
+                    if q.company_name and q.company_name.upper() != sym:
+                        resolved[sym] = q.company_name
+                        self._name_cache[sym] = q.company_name
+            except Exception as exc:
+                logger.debug("TWSE/TPEX batch name resolution failed: %s", exc)
+
+        for sym in missing_us:
+            try:
+                q = self._fetch_single_yf_quote(sym, "US")
+                if q and q.company_name and q.company_name.upper() != sym:
+                    resolved[sym] = q.company_name
+                    self._name_cache[sym] = q.company_name
+            except Exception as exc:
+                logger.debug("US name resolution failed for %s: %s", sym, exc)
+
+        return resolved
+
+    def _load_and_sync_history(
+        self,
+        db: Session,
+        cache_key: str,
+        yf_candidates: List[str],
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        """
+        Load cached daily closes from DB; download only missing date range from yfinance
+        and upsert back into `market_price_cache`.
+        """
+        # Fetch a slightly wider seed window (7 days before start_date) so ffill has a valid first value
+        query_start = start_date - timedelta(days=7)
+
+        rows = (
+            db.query(MarketPriceCache)
+            .filter(
+                MarketPriceCache.symbol == cache_key,
+                MarketPriceCache.price_date >= query_start,
+                MarketPriceCache.price_date <= end_date,
+            )
+            .order_by(MarketPriceCache.price_date.asc())
+            .all()
+        )
+        cached_map: Dict[date, float] = {r.price_date: r.close_price for r in rows}
+
+        # Determine if we need to fetch from yfinance
+        need_fetch = False
+        fetch_start = query_start
+        if not cached_map:
+            need_fetch = True
+        else:
+            min_cached = min(cached_map.keys())
+            max_cached = max(cached_map.keys())
+            prev_wd = end_date - timedelta(days=1)
+            while prev_wd.weekday() >= 5:
+                prev_wd -= timedelta(days=1)
+            # If history starts well after start_date, fetch earlier segment too
+            if min_cached > start_date + timedelta(days=5):
+                need_fetch = True
+                fetch_start = query_start
+            # Refresh whenever latest cached close is older than the most recent weekday
+            elif max_cached < prev_wd:
+                need_fetch = True
+                fetch_start = max_cached - timedelta(days=3)
+
+        if need_fetch:
+            yf_end = end_date + timedelta(days=1)
+            for candidate in yf_candidates:
+                try:
+                    with self._yf_lock:
+                        hist = yf.Ticker(candidate).history(
+                            start=fetch_start.isoformat(),
+                            end=yf_end.isoformat(),
+                            auto_adjust=False,
+                        )
+                    if hist is not None and not hist.empty and "Close" in hist.columns:
+                        closes = hist["Close"].dropna()
+                        if not closes.empty:
+                            # Remember resolved TW suffix
+                            if candidate.endswith(".TW") or candidate.endswith(".TWO"):
+                                base = candidate.replace(".TWO", "").replace(".TW", "")
+                                if cache_key == base:
+                                    self._tw_ticker_map[base] = candidate
+
+                            fetched_map: Dict[date, float] = {}
+                            for idx, val in closes.items():
+                                d = idx.date() if hasattr(idx, "date") else pd.Timestamp(idx).date()
+                                price = float(val)
+                                if math.isfinite(price) and price > 0:
+                                    fetched_map[d] = price
+
+                            # Detect retrospective split adjustment on overlapping dates (>1% jump vs cache)
+                            split_detected = False
+                            if cached_map and fetch_start > query_start:
+                                for d, new_p in fetched_map.items():
+                                    old_p = cached_map.get(d)
+                                    if old_p and old_p > 0 and abs(new_p - old_p) / old_p > 0.01:
+                                        split_detected = True
+                                        break
+
+                            if split_detected:
+                                logger.info(
+                                    "Detected retrospective price discontinuity for %s; purging & re-fetching cache",
+                                    cache_key,
+                                )
+                                db.query(MarketPriceCache).filter(MarketPriceCache.symbol == cache_key).delete(
+                                    synchronize_session=False
+                                )
+                                cached_map.clear()
+                                with self._yf_lock:
+                                    full_hist = yf.Ticker(candidate).history(
+                                        start=query_start.isoformat(),
+                                        end=yf_end.isoformat(),
+                                        auto_adjust=False,
+                                    )
+                                fetched_map = {}
+                                if full_hist is not None and not full_hist.empty and "Close" in full_hist.columns:
+                                    for idx, val in full_hist["Close"].dropna().items():
+                                        d = idx.date() if hasattr(idx, "date") else pd.Timestamp(idx).date()
+                                        price = float(val)
+                                        if math.isfinite(price) and price > 0:
+                                            fetched_map[d] = price
+
+                            existing_rows = {
+                                r.price_date: r
+                                for r in db.query(MarketPriceCache)
+                                .filter(
+                                    MarketPriceCache.symbol == cache_key,
+                                    MarketPriceCache.price_date.in_(list(fetched_map.keys())),
+                                )
+                                .all()
+                            } if fetched_map else {}
+
+                            new_records = []
+                            dirty = split_detected
+                            for d, price in fetched_map.items():
+                                cached_map[d] = price
+                                existing_row = existing_rows.get(d)
+                                if existing_row is None:
+                                    new_records.append(
+                                        MarketPriceCache(
+                                            symbol=cache_key,
+                                            price_date=d,
+                                            close_price=price,
+                                        )
+                                    )
+                                    dirty = True
+                                elif abs(existing_row.close_price - price) > 1e-6:
+                                    existing_row.close_price = price
+                                    dirty = True
+                            if new_records:
+                                db.bulk_save_objects(new_records)
+                            if dirty:
+                                db.commit()
+                            break
+                except Exception as exc:
+                    db.rollback()
+                    logger.debug("Historical download failed for %s: %s", candidate, exc)
+
+        return cached_map
+
+    def get_historical_closes(
+        self,
+        db: Session,
+        symbols_with_market: List[Tuple[str, str]],
+        start_date: date,
+        end_date: date,
+    ) -> Tuple[Dict[str, Dict[date, float]], Dict[date, float]]:
+        price_series: Dict[str, Dict[date, float]] = {}
+        unique_pairs = {s.strip().upper(): m.upper() for s, m in symbols_with_market}
+
+        for sym, mkt in unique_pairs.items():
+            candidates = self.resolve_yf_ticker(sym, mkt)
+            price_series[sym] = self._load_and_sync_history(
+                db=db,
+                cache_key=sym,
+                yf_candidates=candidates,
+                start_date=start_date,
+                end_date=end_date,
+            )
+
+        fx_series = self._load_and_sync_history(
+            db=db,
+            cache_key=self.FX_TICKER,
+            yf_candidates=[self.FX_TICKER],
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return price_series, fx_series
+
+    def get_benchmark_history(
+        self,
+        db: Session,
+        benchmark_symbol: str,
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        sym = benchmark_symbol.strip().upper()
+        candidates = [sym]
+        if is_tw_symbol(sym) and not (sym.endswith(".TW") or sym.endswith(".TWO")):
+            candidates = [f"{sym}.TW", f"{sym}.TWO"]
+        series = self._load_and_sync_history(
+            db=db,
+            cache_key=sym,
+            yf_candidates=candidates,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        # Overlay latest live benchmark price onto end_date so Benchmark KPIs & curve stay live
+        if end_date >= date.today() - timedelta(days=1):
+            mkt = "TW" if (sym == "^TWII" or is_tw_symbol(sym)) else "US"
+            try:
+                quotes, _, _ = self.get_quotes([(sym, mkt)], force_refresh=False)
+                q = quotes.get(sym)
+                if q and q.price > 0:
+                    series[end_date] = q.price
+            except Exception:
+                pass
+        return series
+
+    def get_dividend_history(
+        self,
+        symbol: str,
+        market: str,
+        start_date: date,
+        end_date: date,
+        db: Optional[Session] = None,
+    ) -> Dict[date, float]:
+        """Fetch historical per-share cash dividends via yfinance with DB persistence & safe TTL caching."""
+        sym = symbol.strip().upper()
+        now_ts = time.time()
+        cached = self._div_cache.get(sym)
+        if cached is not None:
+            cached_ts, cached_map = cached
+            # Non-empty results cache for 6h; empty results only cache for 30s to avoid poisoning on transient errors
+            ttl = 21600.0 if cached_map else 30.0
+            if (now_ts - cached_ts) < ttl:
+                return {d: v for d, v in cached_map.items() if start_date <= d <= end_date}
+
+        all_divs: Dict[date, float] = {}
+        candidates = self.resolve_yf_ticker(sym, market)
+        for candidate in candidates:
+            try:
+                with self._yf_lock:
+                    divs = yf.Ticker(candidate).dividends
+                if divs is not None and not divs.empty:
+                    if candidate.endswith(".TW") or candidate.endswith(".TWO"):
+                        base = candidate.replace(".TWO", "").replace(".TW", "")
+                        if sym == base:
+                            self._tw_ticker_map[base] = candidate
+                    for idx, val in divs.items():
+                        d = idx.date() if hasattr(idx, "date") else pd.Timestamp(idx).date()
+                        amt = float(val)
+                        if math.isfinite(amt) and amt > 0:
+                            all_divs[d] = amt
+                    break
+            except Exception as exc:
+                logger.debug("yfinance dividend fetch failed for %s: %s", candidate, exc)
+
+        # Persist non-empty results into SQLite cache; fall back to SQLite cache if external API flaked
+        if db is not None:
+            try:
+                if all_divs:
+                    existing_rows = {
+                        r.ex_date: r
+                        for r in db.query(MarketDividendCache).filter(MarketDividendCache.symbol == sym).all()
+                    }
+                    dirty = False
+                    for d, amt in all_divs.items():
+                        row = existing_rows.get(d)
+                        if row is None:
+                            db.add(MarketDividendCache(symbol=sym, ex_date=d, per_share=amt))
+                            dirty = True
+                        elif abs(row.per_share - amt) > 1e-6:
+                            row.per_share = amt
+                            dirty = True
+                    if dirty:
+                        db.commit()
+                else:
+                    rows = db.query(MarketDividendCache).filter(MarketDividendCache.symbol == sym).all()
+                    for r in rows:
+                        if r.per_share > 0:
+                            all_divs[r.ex_date] = r.per_share
+            except Exception as exc:
+                db.rollback()
+                logger.debug("MarketDividendCache sync error for %s: %s", sym, exc)
+
+        self._div_cache[sym] = (now_ts, all_divs)
+        return {d: v for d, v in all_divs.items() if start_date <= d <= end_date}
+
+    def get_split_history(
+        self,
+        symbol: str,
+        market: str,
+        start_date: date,
+        end_date: date,
+    ) -> Dict[date, float]:
+        """Fetch historical stock split ratios via yfinance with safe TTL caching."""
+        sym = symbol.strip().upper()
+        now_ts = time.time()
+        cached = self._split_cache.get(sym)
+        if cached is not None:
+            cached_ts, cached_map = cached
+            ttl = 21600.0 if cached_map else 30.0
+            if (now_ts - cached_ts) < ttl:
+                return {d: r for d, r in cached_map.items() if start_date <= d <= end_date}
+
+        all_splits: Dict[date, float] = {}
+        candidates = self.resolve_yf_ticker(sym, market)
+        for candidate in candidates:
+            try:
+                with self._yf_lock:
+                    splits = yf.Ticker(candidate).splits
+                if splits is not None and not splits.empty:
+                    if candidate.endswith(".TW") or candidate.endswith(".TWO"):
+                        base = candidate.replace(".TWO", "").replace(".TW", "")
+                        if sym == base:
+                            self._tw_ticker_map[base] = candidate
+                    for idx, val in splits.items():
+                        d = idx.date() if hasattr(idx, "date") else pd.Timestamp(idx).date()
+                        ratio = float(val)
+                        if math.isfinite(ratio) and ratio > 0 and abs(ratio - 1.0) > 1e-4:
+                            all_splits[d] = ratio
+                    break
+            except Exception as exc:
+                logger.debug("yfinance split fetch failed for %s: %s", candidate, exc)
+
+        self._split_cache[sym] = (now_ts, all_splits)
+        return {d: r for d, r in all_splits.items() if start_date <= d <= end_date}
+
+
+# Singleton provider instance (replaceable in tests via dependency override)
+_default_provider = YFinanceMarketDataProvider()
+
+
+def get_market_data_provider() -> MarketDataProvider:
+    return _default_provider

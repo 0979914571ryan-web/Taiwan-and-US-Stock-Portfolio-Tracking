@@ -1,0 +1,727 @@
+import React, { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import {
+  ArrowLeftRight,
+  BarChart3,
+  BookOpen,
+  Calendar,
+  Coins,
+  Scale,
+  Search,
+  ShieldCheck,
+  Wallet,
+} from 'lucide-react'
+import { api } from '../api/client'
+import { useTheme } from '../context/ThemeContext'
+import { usePreferences } from '../context/PreferencesContext'
+import { useChartPreference } from '../hooks/useChartPreference'
+import { formatPct } from '../utils/format'
+
+const PRESETS = [
+  { symbol: '^TWII', label: '台灣加權指數 (^TWII)' },
+  { symbol: '0050.TW', label: '元大台灣50 (0050.TW)' },
+  { symbol: '^GSPC', label: 'S&P 500 (^GSPC)' },
+  { symbol: '^SOX', label: '費城半導體 (^SOX)' },
+]
+
+const RANGES = ['1M', '3M', '6M', 'YTD', '1Y', 'ALL'] as const
+type RangeKey = (typeof RANGES)[number]
+
+type ChartMode = 'return' | 'value' | 'excess' | 'drawdown'
+
+const isRangeKey = (v: unknown): v is RangeKey =>
+  typeof v === 'string' && (RANGES as readonly string[]).includes(v)
+const isChartMode = (v: unknown): v is ChartMode =>
+  v === 'return' || v === 'value' || v === 'excess' || v === 'drawdown'
+const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean'
+
+function fmtOptPct(val: number | null | undefined, signed = false): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return '—'
+  if (signed) return formatPct(val)
+  return `${val.toFixed(2)}%`
+}
+
+function fmtOptNum(val: number | null | undefined, digits = 2): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return '—'
+  return val.toFixed(digits)
+}
+
+export const BenchmarkPage: React.FC = () => {
+  const { theme } = useTheme()
+  const {
+    displayCurrency,
+    privacyMode,
+    pnlText,
+    formatVal,
+    convertVal,
+    upColorHex,
+    downColorHex,
+    refetchIntervalMs,
+  } = usePreferences()
+  const [symbol, setSymbol] = useChartPreference<string>(
+    'benchmark_symbol',
+    '^TWII',
+    isNonEmptyString
+  )
+  const [customInput, setCustomInput] = useState('')
+  const [range, setRange] = useChartPreference<RangeKey>('benchmark_range', '6M', isRangeKey)
+  const [includeDividends, setIncludeDividends] = useChartPreference<boolean>(
+    'benchmark_include_dividends',
+    true,
+    isBoolean
+  )
+  const [chartMode, setChartMode] = useChartPreference<ChartMode>(
+    'benchmark_chart_mode',
+    'return',
+    isChartMode
+  )
+
+  const { data: summary } = useQuery({
+    queryKey: ['portfolio-summary'],
+    queryFn: () => api.getSummary(false),
+    staleTime: 30 * 1000,
+    refetchInterval: refetchIntervalMs,
+  })
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['portfolio-benchmark', symbol, range, includeDividends],
+    queryFn: () => api.getBenchmark(symbol, range, includeDividends),
+    staleTime: 30 * 1000,
+    refetchInterval: refetchIntervalMs,
+    refetchOnWindowFocus: true,
+  })
+
+  const fx = summary?.usd_twd_rate ?? 32.0
+  const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
+
+  const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
+  const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
+  const tooltipTextColor = theme === 'dark' ? '#F1F5F9' : '#0F172A'
+  const tooltipStyle = {
+    backgroundColor: theme === 'dark' ? '#0F172A' : '#FFFFFF',
+    borderColor: theme === 'dark' ? '#334155' : '#E2E8F0',
+    borderRadius: '12px',
+    fontSize: '12px',
+    color: tooltipTextColor,
+  }
+  const tooltipItemStyle = { color: tooltipTextColor }
+  const tooltipLabelStyle = { color: axisColor, fontWeight: 600 }
+
+  const applyCustom = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (customInput.trim()) {
+      setSymbol(customInput.trim().toUpperCase())
+    }
+  }
+
+  const valueChartData = (data?.points || []).map((pt) => ({
+    date: pt.date,
+    portfolio_val: convertVal(pt.portfolio_value_twd, fx),
+    shadow_val: convertVal(pt.shadow_value_twd, fx),
+  }))
+
+  const betterMdd =
+    data !== undefined && data.portfolio_max_drawdown_pct >= data.benchmark_max_drawdown_pct
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="page-title flex items-center gap-2">
+              <BarChart3 className="h-6 w-6 text-blue-500" />
+              績效對比
+            </h1>
+            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              影子投組模擬法 (Shadow Portfolio)
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            將真實帳戶的每一筆自有資金進出，於完全相同的日期與台幣金額同步模擬買賣基準標的，真實對比「主動操作」與「同期改買大盤」的績效差距
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 text-xs">
+          <button
+            onClick={() => setIncludeDividends(false)}
+            className={`rounded-lg px-3 py-1.5 font-medium transition ${
+              !includeDividends ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            不含息
+          </button>
+          <button
+            onClick={() => setIncludeDividends(true)}
+            className={`rounded-lg px-3 py-1.5 font-medium transition ${
+              includeDividends ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            含息總報酬
+          </button>
+        </div>
+      </div>
+
+      {/* Benchmark Selector Bar */}
+      <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {PRESETS.map((p) => (
+            <button
+              key={p.symbol}
+              onClick={() => {
+                setSymbol(p.symbol)
+                setCustomInput('')
+              }}
+              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition border ${
+                symbol === p.symbol
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={applyCustom} className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={customInput}
+              onChange={(e) => setCustomInput(e.target.value)}
+              placeholder="自訂代號 (如 QQQ, 006208.TW)"
+              className="w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs uppercase"
+            />
+          </div>
+          <button
+            type="submit"
+            className="rounded-xl bg-slate-800 dark:bg-slate-700 text-white px-3 py-1.5 text-xs font-medium hover:bg-slate-700"
+          >
+            套用
+          </button>
+        </form>
+      </div>
+
+      {/* 4 Core KPI Comparison Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="card p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            我的投資組合（{includeDividends ? '含息' : '不含息'}）
+          </div>
+          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
+            {data ? formatPct(data.portfolio_period_return_pct) : '—'}
+          </div>
+          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            期末總值 {data ? fmt(data.portfolio_final_value_twd) : '—'} · XIRR{' '}
+            {fmtOptPct(data?.portfolio_xirr_pct, true)}
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            影子投組：{data?.benchmark_name || symbol}
+          </div>
+          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.benchmark_period_return_pct ?? 0)}`}>
+            {data ? formatPct(data.benchmark_period_return_pct) : '—'}
+          </div>
+          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            模擬總值 {data ? fmt(data.shadow_final_value_twd) : '—'} · XIRR{' '}
+            {fmtOptPct(data?.shadow_xirr_pct, true)}
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">實質超額損益 & Alpha</div>
+          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.excess_value_twd ?? 0)}`}>
+            {data ? fmt(data.excess_value_twd, true) : '—'}
+          </div>
+          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            Alpha{' '}
+            <strong className={pnlText(data?.alpha_pct ?? 0)}>
+              {data ? formatPct(data.alpha_pct) : '—'}
+            </strong>
+            {data ? (data.excess_value_twd >= 0 ? ' · 勝過同期買基準' : ' · 落後同期買基準') : ''}
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">最大回撤對比 (Max Drawdown)</div>
+          <div className="mt-2 flex items-baseline gap-2 tabular-nums">
+            <span className="text-2xl font-bold text-amber-500">
+              {data ? `${data.portfolio_max_drawdown_pct.toFixed(2)}%` : '—'}
+            </span>
+            <span className="text-xs text-slate-400">
+              vs {data ? `${data.benchmark_max_drawdown_pct.toFixed(2)}%` : '—'}
+            </span>
+          </div>
+          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {data
+              ? `${betterMdd ? '回撤控制優於基準' : '回撤幅度大於基準'}${data.cash_flow_events_count > 0 ? ` · 鏡像 ${data.cash_flow_events_count} 筆資金流` : ''}`
+              : '衡量區間內最大高點跌幅'}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Chart Card */}
+      <div className="card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+              {[
+                { key: 'return' as const, label: '累計報酬率 (%)' },
+                { key: 'value' as const, label: `資產價值 (${displayCurrency})` },
+                { key: 'excess' as const, label: '超額報酬 (Alpha)' },
+                { key: 'drawdown' as const, label: '歷史回撤' },
+              ].map((m) => (
+                <button
+                  key={m.key}
+                  onClick={() => setChartMode(m.key)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    chartMode === m.key
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {data?.start_date && data?.end_date && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <Calendar className="h-3.5 w-3.5" />
+                {data.start_date} ~ {data.end_date}（{data.trading_days} 個交易日）
+              </span>
+            )}
+          </div>
+
+          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+            {RANGES.map((r) => (
+              <button
+                key={r}
+                onClick={() => setRange(r)}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  range === r
+                    ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {r === 'ALL' ? '全部' : r}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="h-80 sm:h-96">
+          {isLoading ? (
+            <div className="h-full flex items-center justify-center text-sm text-slate-400">
+              正在執行影子投組資金流鏡像模擬...
+            </div>
+          ) : error ? (
+            <div className="h-full flex items-center justify-center text-sm text-red-500">
+              無法取得基準資料：{error instanceof Error ? error.message : '未知錯誤'}
+            </div>
+          ) : data && data.points.length > 0 ? (
+            <ResponsiveContainer width="100%" height="100%">
+              {chartMode === 'return' ? (
+                <LineChart data={data.points} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: axisColor }} minTickGap={30} />
+                  <YAxis tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(v) => `${v}%`} width={58} />
+                  <ReferenceLine y={0} stroke={axisColor} strokeDasharray="4 4" />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipItemStyle}
+                    labelStyle={tooltipLabelStyle}
+                    formatter={(v: number, name: string) => [
+                      `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
+                      name === 'portfolio_return_pct'
+                        ? '我的投資組合'
+                        : `影子投組 (${data.benchmark_name})`,
+                    ]}
+                  />
+                  <Legend
+                    formatter={(v) =>
+                      v === 'portfolio_return_pct'
+                        ? '我的投資組合'
+                        : `影子投組 (${data.benchmark_name})`
+                    }
+                    wrapperStyle={{ fontSize: '12px', color: tooltipTextColor }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="portfolio_return_pct"
+                    stroke={upColorHex}
+                    strokeWidth={2.4}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="benchmark_return_pct"
+                    stroke="#3B82F6"
+                    strokeWidth={2}
+                    strokeDasharray="5 3"
+                    dot={false}
+                  />
+                </LineChart>
+              ) : chartMode === 'value' ? (
+                <LineChart data={valueChartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: axisColor }} minTickGap={30} />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: axisColor }}
+                    width={68}
+                    tickFormatter={(v) =>
+                      privacyMode
+                        ? '••••'
+                        : Math.abs(v) >= 1_000_000
+                          ? `${(v / 1_000_000).toFixed(1)}M`
+                          : Math.abs(v) >= 1000
+                            ? `${(v / 1000).toFixed(0)}K`
+                            : `${v}`
+                    }
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipItemStyle}
+                    labelStyle={tooltipLabelStyle}
+                    formatter={(val: number, name: string) => [
+                      privacyMode
+                        ? '••••••'
+                        : displayCurrency === 'USD'
+                          ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                          : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
+                      name === 'portfolio_val'
+                        ? '真實投組總價值'
+                        : `影子投組模擬價值 (${data.benchmark_name})`,
+                    ]}
+                  />
+                  <Legend
+                    formatter={(v) =>
+                      v === 'portfolio_val'
+                        ? '真實投組總價值'
+                        : `影子投組模擬價值 (${data.benchmark_name})`
+                    }
+                    wrapperStyle={{ fontSize: '12px', color: tooltipTextColor }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="portfolio_val"
+                    stroke={upColorHex}
+                    strokeWidth={2.4}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="shadow_val"
+                    stroke="#3B82F6"
+                    strokeWidth={2}
+                    strokeDasharray="5 3"
+                    dot={false}
+                  />
+                </LineChart>
+              ) : chartMode === 'excess' ? (
+                <AreaChart data={data.points} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="alphaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366F1" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#6366F1" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: axisColor }} minTickGap={30} />
+                  <YAxis tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(v) => `${v}%`} width={58} />
+                  <ReferenceLine y={0} stroke={axisColor} strokeDasharray="4 4" />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipItemStyle}
+                    labelStyle={tooltipLabelStyle}
+                    formatter={(v: number) => [
+                      `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
+                      '超額報酬 (真實 − 影子投組)',
+                    ]}
+                  />
+                  <Legend
+                    formatter={() => '累計超額報酬 (Alpha)'}
+                    wrapperStyle={{ fontSize: '12px', color: tooltipTextColor }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="excess_return_pct"
+                    stroke="#6366F1"
+                    strokeWidth={2.2}
+                    fill="url(#alphaGrad)"
+                    dot={false}
+                  />
+                </AreaChart>
+              ) : (
+                <AreaChart data={data.points} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="portDdGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={downColorHex} stopOpacity={0.28} />
+                      <stop offset="95%" stopColor={downColorHex} stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: axisColor }} minTickGap={30} />
+                  <YAxis tick={{ fontSize: 11, fill: axisColor }} tickFormatter={(v) => `${v}%`} width={58} />
+                  <ReferenceLine y={0} stroke={axisColor} strokeDasharray="4 4" />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    itemStyle={tooltipItemStyle}
+                    labelStyle={tooltipLabelStyle}
+                    formatter={(v: number, name: string) => [
+                      `${v.toFixed(2)}%`,
+                      name === 'portfolio_drawdown_pct' ? '我的投資組合回撤' : `${data.benchmark_name} 回撤`,
+                    ]}
+                  />
+                  <Legend
+                    formatter={(v) =>
+                      v === 'portfolio_drawdown_pct' ? '我的投資組合回撤' : `${data.benchmark_name} 回撤`
+                    }
+                    wrapperStyle={{ fontSize: '12px', color: tooltipTextColor }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="portfolio_drawdown_pct"
+                    stroke={downColorHex}
+                    strokeWidth={2.2}
+                    fill="url(#portDdGrad)"
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="benchmark_drawdown_pct"
+                    stroke="#3B82F6"
+                    strokeWidth={1.8}
+                    strokeDasharray="5 3"
+                    dot={false}
+                  />
+                </AreaChart>
+              )}
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-full flex items-center justify-center text-sm text-slate-400">
+              尚無足夠的歷史交易區間可供對比
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Quantitative Comparison Table & Relative Risk Card */}
+      {data && data.points.length > 0 && (
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          <div className="xl:col-span-2 card p-4 sm:p-5">
+            <h2 className="text-base font-bold mb-3">真實投組 vs 影子投組 完整指標對比</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 text-left font-medium">指標項目</th>
+                    <th className="py-2.5 text-right font-medium">我的投資組合</th>
+                    <th className="py-2.5 text-right font-medium">影子投組 ({data.benchmark_symbol})</th>
+                    <th className="py-2.5 text-left pl-6 font-medium hidden sm:table-cell">解讀說明</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
+                  <tr>
+                    <td className="py-2.5 font-medium">期末總價值（{includeDividends ? '含累計股利' : '不含息'}）</td>
+                    <td className="py-2.5 text-right font-semibold">
+                      {fmt(data.portfolio_final_value_twd)}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold">
+                      {fmt(data.shadow_final_value_twd)}
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      同期淨投入 {fmt(data.net_invested_twd)}；差額即實質超額損益
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 font-medium">區間累計損益</td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.portfolio_profit_twd)}`}>
+                      {fmt(data.portfolio_profit_twd, true)}
+                    </td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.shadow_profit_twd)}`}>
+                      {fmt(data.shadow_profit_twd, true)}
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      期末總價值扣除同期淨投入自有資金
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 font-medium">影子口徑報酬率 (Modified Dietz)</td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.portfolio_period_return_pct)}`}>
+                      {formatPct(data.portfolio_period_return_pct)}
+                    </td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.benchmark_period_return_pct)}`}>
+                      {formatPct(data.benchmark_period_return_pct)}
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      以相同時間加權平均本金計算，消除加減碼灌水
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 font-medium">資金加權年化報酬率 (XIRR)</td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.portfolio_xirr_pct ?? 0)}`}>
+                      {fmtOptPct(data.portfolio_xirr_pct, true)}
+                    </td>
+                    <td className={`py-2.5 text-right font-semibold ${pnlText(data.shadow_xirr_pct ?? 0)}`}>
+                      {fmtOptPct(data.shadow_xirr_pct, true)}
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      計入每筆資金進出時間點之內部年化報酬率（滿 30 天）
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 font-medium">最大回撤 (Max Drawdown)</td>
+                    <td className="py-2.5 text-right font-semibold text-amber-500">
+                      {data.portfolio_max_drawdown_pct.toFixed(2)}%
+                    </td>
+                    <td className="py-2.5 text-right font-semibold text-slate-600 dark:text-slate-300">
+                      {data.benchmark_max_drawdown_pct.toFixed(2)}%
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      從高點至後續低點的最大跌幅（越接近 0% 越抗跌）
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 font-medium">年化波動率 / 夏普比率</td>
+                    <td className="py-2.5 text-right font-semibold">
+                      {fmtOptPct(data.portfolio_volatility_pct)} / {fmtOptNum(data.portfolio_sharpe)}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold">
+                      {fmtOptPct(data.benchmark_volatility_pct)} / {fmtOptNum(data.benchmark_sharpe)}
+                    </td>
+                    <td className="py-2.5 pl-6 text-xs text-slate-500 dark:text-slate-400 hidden sm:table-cell">
+                      淨值年化震盪幅度與風險調整報酬（Rf = 1.5%）
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div className="space-y-3">
+              <h2 className="text-base font-bold">相對基準風險指標</h2>
+              <div className="grid grid-cols-2 gap-3 tabular-nums">
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">貝他係數 (Beta)</div>
+                  <div className="mt-1 text-lg font-bold">{fmtOptNum(data.beta)}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">基準波動 1% 之敏感度</div>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">單日勝率</div>
+                  <div className="mt-1 text-lg font-bold">
+                    {data.win_rate_pct !== null && data.win_rate_pct !== undefined
+                      ? `${data.win_rate_pct.toFixed(1)}%`
+                      : '—'}
+                  </div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">單日漲幅勝過基準比例</div>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">追蹤誤差 (TE)</div>
+                  <div className="mt-1 text-lg font-bold">{fmtOptPct(data.tracking_error_pct)}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">超額報酬年化波動</div>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">資訊比率 (IR)</div>
+                  <div className="mt-1 text-lg font-bold">{fmtOptNum(data.information_ratio)}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">主動選股穩定度指標</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-3.5 text-xs space-y-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-200">
+                本區間同步資金流摘要
+              </div>
+              <div className="flex justify-between text-slate-500 dark:text-slate-400 tabular-nums">
+                <span>同步鏡像資金流次數</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  {data.cash_flow_events_count} 筆
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-500 dark:text-slate-400 tabular-nums">
+                <span>區間淨投入自有資金</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  {fmt(data.net_invested_twd)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Explicit Methodology Explanation Card for Users */}
+      <div className="rounded-2xl border border-indigo-500/25 bg-indigo-500/[0.04] dark:bg-[#131C31] p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-indigo-500" />
+            影子投組模擬法（Shadow Portfolio）計算邏輯說明
+          </h2>
+          <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+            回答核心問題：「如果我把每一筆投入的錢，同一天改買大盤，現在會多賺還是少賺？」
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 text-xs">
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <ArrowLeftRight className="h-4 w-4 text-blue-500 shrink-0" />
+              <span>1. 同日同額資金鏡像</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              每當真實帳戶發生<strong>自有資金進出</strong>（現股買賣、融資自備款／賣出淨收回／現償、質押借還），系統都在<strong>完全相同的日期</strong>與<strong>相同的台幣金額</strong>，依當日基準收盤價同步模擬買入或賣出等值基準份額（不重複計入融資借款，確保比較的是您的真實自有資金）。
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <Scale className="h-4 w-4 text-indigo-500 shrink-0" />
+              <span>2. 杜絕加減碼灌水</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              真實投組與影子投組共用完全相同的 <strong>Modified Dietz 時間加權平均本金</strong>計算報酬率（當日新投入資金時間權重為 0），且兩邊同時接收相同資金流；隨意新增大額買進或賣出皆不會虛增 Alpha，若切換至 1Y／6M 等子區間則以區間起點之真實淨資產作為影子投組初始本金。
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <Coins className="h-4 w-4 text-amber-500 shrink-0" />
+              <span>3. 含息／不含息同口徑</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              選擇「<strong>含息總報酬</strong>」時，真實帳戶計入所有現金股利，影子投組亦依模擬持有之基準份額於除息日同步計入該標的配息（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0050.TW</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">QQQ</code>）；價格指數（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^TWII</code>）本身無配息則僅計價格變動。
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <Wallet className="h-4 w-4 text-emerald-500 shrink-0" />
+              <span>4. 實質超額損益判讀</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>實質超額損益 = 真實投組總價值 − 影子投組模擬價值</strong>。真實帳戶已納入實際交易手續費、證交稅與融資／質押利息，影子基準採無摩擦基準口徑；若全數只買 0050（無槓桿、零手續費）對比 0050.TW，兩者績效與資產價值將完全一致。
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

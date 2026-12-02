@@ -1,0 +1,22 @@
+# Environment secrets
+.env
+backend/.env
+frontend/.env
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node / Vite
+node_modules/
+dist/

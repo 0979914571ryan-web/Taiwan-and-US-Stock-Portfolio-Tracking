@@ -1,0 +1,20 @@
+account_name,trade_date,tx_type,market,symbol,name,is_etf,quantity,price,currency,fx_rate,fee,tax,actual_twd_amount,margin_ratio,self_funded_amount,loan_amount,interest_rate,collateral_haircut,note
+元大台股主帳戶,2025-01-06,BUY,TW,2330,台積電,false,2000,1070,TWD,1,,,,,,,,,現股核心持股第1批
+元大台股主帳戶,2025-02-10,BUY,TW,0050,元大台灣50,true,10000,192,TWD,1,,,,,,,,,指數ETF核心持股
+元大台股主帳戶,2025-03-03,BUY,TW,2330,台積電,false,1000,1020,TWD,1,,,,,,,,,現股逢低加碼第2批
+元大台股主帳戶,2025-03-18,MARGIN_BUY,TW,2317,鴻海,false,6000,175,TWD,1,,,,0.6,420000,630000,0.0625,,融資買進6張
+元大台股主帳戶,2025-03-20,COLLATERAL_SET,TW,2330,台積電,false,1000,0,TWD,1,0,0,,,,,,0.70,現股抵繳台積電1張(上市7成)
+元大台股主帳戶,2025-04-15,PLEDGE_SET,TW,0050,元大台灣50,true,5000,0,TWD,1,0,0,,,,500000,0.025,,質押0050 5張借款50萬
+元大台股主帳戶,2025-05-12,SELL,TW,2330,台積電,false,500,1120,TWD,1,,,,,,,,,FIFO部分獲利了結(從第1批核銷)
+元大台股主帳戶,2025-06-18,MARGIN_REPAY,TW,2317,鴻海,false,1000,0,TWD,1,0,0,,,,,,,融資現償1張轉現股
+元大台股主帳戶,2025-07-10,CASH_DIVIDEND,TW,2330,台積電,false,1,11250,TWD,1,0,0,11250,,,,,,台積電季配息
+元大台股主帳戶,2025-08-20,BUY,TW,2884,玉山金,false,3000,28.5,TWD,1,,,,,,,,,金融存股
+元大台股主帳戶,2025-08-20,STOCK_DIVIDEND,TW,2884,玉山金,false,150,0,TWD,1,0,0,,,,,,,股票股利配股(零成本FIFO批次)
+元大台股主帳戶,2025-09-10,CASH_DIVIDEND,TW,0050,元大台灣50,true,1,27000,TWD,1,0,0,27000,,,,,,0050現金配息
+富邦美股複委託,2025-01-22,BUY,US,NVDA,NVIDIA,false,40,138.5,USD,32.75,,,,,,,,,美股複委託AI核心
+富邦美股複委託,2025-04-08,BUY,US,AAPL,Apple,false,30,195.0,USD,32.90,,,,,,,,,美股複委託逢低佈局
+富邦美股複委託,2025-08-15,CASH_DIVIDEND,US,AAPL,Apple,false,1,7.5,USD,32.10,0,2.25,,,,,,,美股配息(預扣30%稅)
+Firstrade海外券商,2025-02-05,BUY,US,QQQ,Invesco QQQ,true,20,520.0,USD,32.80,0,0,,,,,,,海外券商免手續費買進
+Firstrade海外券商,2025-06-05,BUY,US,MSFT,Microsoft,false,15,435.0,USD,32.30,0,0,,,,,,,海外券商買進微軟
+Firstrade海外券商,2025-09-25,SELL,US,QQQ,Invesco QQQ,true,5,555.0,USD,31.95,0,0,,,,,,,部分賣出含匯差已實現損益
+Firstrade海外券商,2025-10-15,CASH_DIVIDEND,US,MSFT,Microsoft,false,1,12.45,USD,32.20,0,3.74,,,,,,,微軟季配息
