@@ -11,32 +11,39 @@ export function formatDisplayCurrency(
   displayCurrency: DisplayCurrency = 'TWD',
   usdTwdRate = 32.0,
   showSign = false,
-  twdDecimals = 0
+  twdDecimals = 0,
+  trimTrailingZeros = false
 ): string {
   if (displayCurrency === 'USD') {
     const rate = usdTwdRate > 0 ? usdTwdRate : 32.0
     const usdVal = twdVal / rate
     const sign = showSign && usdVal > 0 ? '+' : usdVal < 0 ? '-' : ''
+    const maxD = trimTrailingZeros ? Math.max(2, twdDecimals) : 2
     return `${sign}$${Math.abs(usdVal).toLocaleString('zh-TW', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: trimTrailingZeros ? 0 : 2,
+      maximumFractionDigits: maxD,
     })}`
   }
   const sign = showSign && twdVal > 0 ? '+' : twdVal < 0 ? '-' : ''
   if (twdDecimals > 0) {
     return `${sign}NT$ ${Math.abs(twdVal).toLocaleString('zh-TW', {
-      minimumFractionDigits: twdDecimals,
+      minimumFractionDigits: trimTrailingZeros ? 0 : twdDecimals,
       maximumFractionDigits: twdDecimals,
     })}`
   }
   return `${sign}NT$ ${Math.round(Math.abs(twdVal)).toLocaleString('zh-TW')}`
 }
 
-export function formatMoney(val: number, currency: string, decimals?: number): string {
+export function formatMoney(
+  val: number,
+  currency: string,
+  decimals?: number,
+  trimTrailingZeros = false
+): string {
   const d = decimals ?? (currency === 'USD' ? 2 : 0)
   const prefix = currency === 'USD' ? '$' : 'NT$ '
   return `${prefix}${val.toLocaleString('zh-TW', {
-    minimumFractionDigits: d,
+    minimumFractionDigits: trimTrailingZeros ? 0 : d,
     maximumFractionDigits: d,
   })}`
 }

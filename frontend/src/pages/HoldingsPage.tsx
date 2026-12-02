@@ -250,10 +250,10 @@ export const HoldingsPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div>{formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 2)}</div>
+                      <div>{formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}</div>
                       {h.currency !== displayCurrency && (
                         <div className="text-[11px] text-slate-400">
-                          {maskText(formatMoney(h.avg_cost_orig, h.currency, 2))}
+                          {maskText(formatMoney(h.avg_cost_orig, h.currency, 4, true))}
                         </div>
                       )}
                     </td>
@@ -348,7 +348,7 @@ export const HoldingsPage: React.FC = () => {
                     <div className="text-slate-400 text-[11px]">現價 / 均價({displayCurrency})</div>
                     <div className="font-medium">
                       {formatMoney(h.current_price, h.currency, 2)} /{' '}
-                      {formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 2)}
+                      {formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
                     </div>
                   </div>
                   <div className="text-right">

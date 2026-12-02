@@ -101,7 +101,13 @@ interface PreferencesContextValue extends UserPreferences {
   refetchIntervalMs: number | false
   pnlText: (val: number) => string
   pnlBadge: (val: number) => string
-  formatVal: (twdVal: number, usdTwdRate?: number, showSign?: boolean, twdDecimals?: number) => string
+  formatVal: (
+    twdVal: number,
+    usdTwdRate?: number,
+    showSign?: boolean,
+    twdDecimals?: number,
+    trimTrailingZeros?: boolean
+  ) => string
   maskText: (text: string) => string
   convertVal: (twdVal: number, usdTwdRate?: number) => number
   togglePrivacyMode: () => Promise<void>
@@ -116,8 +122,8 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   refetchIntervalMs: 60 * 1000,
   pnlText: (val) => pnlTextClass(val, 'tw'),
   pnlBadge: (val) => pnlBadgeClass(val, 'tw'),
-  formatVal: (twdVal, rate = 32, showSign = false, twdDecimals = 0) =>
-    formatDisplayCurrency(twdVal, 'TWD', rate, showSign, twdDecimals),
+  formatVal: (twdVal, rate = 32, showSign = false, twdDecimals = 0, trimTrailingZeros = false) =>
+    formatDisplayCurrency(twdVal, 'TWD', rate, showSign, twdDecimals, trimTrailingZeros),
   maskText: (text) => text,
   convertVal: (twdVal) => twdVal,
   togglePrivacyMode: async () => {},
@@ -214,9 +220,16 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
   )
 
   const formatVal = useCallback(
-    (twdVal: number, usdTwdRate = 32.0, showSign = false, twdDecimals = 0) => {
+    (twdVal: number, usdTwdRate = 32.0, showSign = false, twdDecimals = 0, trimTrailingZeros = false) => {
       if (prefs.privacyMode) return '••••••'
-      return formatDisplayCurrency(twdVal, prefs.displayCurrency, usdTwdRate, showSign, twdDecimals)
+      return formatDisplayCurrency(
+        twdVal,
+        prefs.displayCurrency,
+        usdTwdRate,
+        showSign,
+        twdDecimals,
+        trimTrailingZeros
+      )
     },
     [prefs.displayCurrency, prefs.privacyMode]
   )

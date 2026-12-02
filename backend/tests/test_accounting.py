@@ -523,8 +523,8 @@ def test_capital_reduction_and_merger_swap_with_zero_cost_lot():
     assert all(l.currency == "TWD" and l.is_etf is True for l in swapped_lots)
 
 
-def test_avg_cost_two_decimals_excludes_fees():
-    """Average price (avg_cost_orig & avg_cost_twd) must round to 2 decimals and strictly exclude buy fees."""
+def test_avg_cost_multi_decimals_excludes_fees():
+    """Average price (avg_cost_orig & avg_cost_twd) keeps up to 4 decimals and strictly excludes buy fees."""
     from datetime import datetime
     from app.services.market_data import QuoteData
     from app.services.portfolio_builder import build_portfolio_summary
@@ -532,8 +532,8 @@ def test_avg_cost_two_decimals_excludes_fees():
     tw = _tw_account()
     txs = [
         # 1,000 shares @ 100.33 (fee 200) + 2,000 shares @ 101.67 (fee 400)
-        # Weighted avg price excluding fees = (100,330 + 203,340) / 3,000 = 101.2233... -> 101.22
-        # If fees were included it would be (303,670 + 600) / 3,000 = 101.42
+        # Weighted avg price excluding fees = (100,330 + 203,340) / 3,000 = 101.223333... -> 101.2233
+        # If fees were included it would be (303,670 + 600) / 3,000 = 101.4233
         TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "2330", "台積電", False, 1000, 100.33, "TWD", 1.0, 200.0, 0.0),
         TxRecord(2, 1, date(2025, 1, 5), "BUY", "TW", "2330", "台積電", False, 2000, 101.67, "TWD", 1.0, 400.0, 0.0),
     ]
@@ -548,8 +548,8 @@ def test_avg_cost_two_decimals_excludes_fees():
         as_of_date=date(2025, 1, 10),
     )
     h = summary.holdings[0]
-    assert h.avg_cost_orig == 101.22
-    assert h.avg_cost_twd == 101.22
+    assert h.avg_cost_orig == 101.2233
+    assert h.avg_cost_twd == 101.2233
     # total_cost_twd still retains buy fees (303,670 + 600 = 304,270) for accurate P&L
     assert h.total_cost_twd == pytest.approx(304270.0)
 

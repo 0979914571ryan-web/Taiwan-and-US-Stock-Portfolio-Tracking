@@ -68,7 +68,7 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
               <span>可用：{formatNumber(holding.available_qty, 4)}</span>
               <span>
                 FIFO 均價（不含手續費）：
-                {formatVal(holding.avg_cost_twd, usdTwdRate, false, 2)}
+                {formatVal(holding.avg_cost_twd, usdTwdRate, false, 4, true)}
               </span>
               {holding.collateral_locked_qty > 0 && (
                 <span className="text-indigo-500 font-medium">
