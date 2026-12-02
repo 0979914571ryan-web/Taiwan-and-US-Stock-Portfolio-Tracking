@@ -496,35 +496,7 @@ def compute_benchmark_comparison(
             points=[],
         )
 
-    # Trim leading completely-empty days before any capital enters the selected window.
-    # Neither the real portfolio nor the shadow portfolio holds anything during empty
-    # pre-entry days, so including them would distort benchmark drawdown, volatility,
-    # Sharpe, Beta, Win Rate, and cause 1M vs 3M with identical trades to diverge.
-    first_active_idx = next(
-        (
-            i
-            for i, pt in enumerate(history.points)
-            if abs(pt.net_assets_twd) > EPS or abs(pt.daily_cash_flow_twd) > EPS
-        ),
-        None,
-    )
-    if first_active_idx is None:
-        return BenchmarkResponse(
-            benchmark_symbol=sym,
-            benchmark_name=bench_name,
-            range_key=range_key.upper(),
-            include_dividends=include_dividends,
-            methodology="SHADOW_PORTFOLIO",
-            portfolio_period_return_pct=0.0,
-            benchmark_period_return_pct=0.0,
-            alpha_pct=0.0,
-            points=[],
-        )
-
-    active_points = history.points[first_active_idx:]
-    prev_empty_pt = history.points[first_active_idx - 1] if first_active_idx > 0 else None
-
-    dates = [p.date for p in active_points]
+    dates = [p.date for p in history.points]
     bench_df = build_aligned_price_frame(
         {sym: benchmark_prices},
         start_date=dates[0],
@@ -534,11 +506,10 @@ def compute_benchmark_comparison(
         unbounded_bfill_keys={sym},
     )
 
-    first_pt = active_points[0]
-    nav_ref_pt = prev_empty_pt if prev_empty_pt is not None else first_pt
-    base_nav = nav_ref_pt.nav_incl_div if include_dividends else nav_ref_pt.nav_excl_div
+    first_pt = history.points[0]
+    base_nav = first_pt.nav_incl_div if include_dividends else first_pt.nav_excl_div
     if base_nav <= EPS:
-        base_ret = nav_ref_pt.return_incl_div_pct if include_dividends else nav_ref_pt.return_excl_div_pct
+        base_ret = first_pt.return_incl_div_pct if include_dividends else first_pt.return_excl_div_pct
         base_nav = max(EPS, 1.0 + base_ret / 100.0)
 
     base_bench_val = (
@@ -550,16 +521,12 @@ def compute_benchmark_comparison(
 
     bench_divs = benchmark_dividends if (include_dividends and benchmark_dividends) else {}
 
-    starts_from_empty = bool(
-        (history.starts_at_inception or first_active_idx > 0)
-        and abs(first_pt.daily_cash_flow_twd) > EPS
+    is_inception_window = bool(history.starts_at_inception and abs(first_pt.daily_cash_flow_twd) > EPS)
+    base_real_cum_div = (
+        0.0
+        if is_inception_window and first_pt.cum_cash_dividends_twd <= EPS
+        else first_pt.cum_cash_dividends_twd
     )
-    if prev_empty_pt is not None:
-        base_real_cum_div = prev_empty_pt.cum_cash_dividends_twd
-    elif starts_from_empty and first_pt.cum_cash_dividends_twd <= EPS:
-        base_real_cum_div = 0.0
-    else:
-        base_real_cum_div = first_pt.cum_cash_dividends_twd
 
     # Shadow Portfolio state
     shadow_units = 0.0
@@ -570,11 +537,15 @@ def compute_benchmark_comparison(
     window_cash_flows: List[Tuple[date, float]] = []
     cash_flow_events = 0
 
-    # Unitized wealth series for pure market risk metrics (MDD, Vol, Sharpe, Beta, Win Rate)
+    # Unitized wealth series for pure market risk metrics (MDD, Vol, Sharpe, Beta, Win Rate).
+    # Keep all leading empty-cash days in `points` (do NOT trim the selected date range),
+    # but only start tracking unitized benchmark wealth / drawdowns once capital enters the window.
     port_unit_wealths: List[float] = []
     bench_unit_wealths: List[float] = []
-    port_peak = 1.0 if starts_from_empty else 0.0
-    bench_peak = 1.0 if starts_from_empty else 0.0
+    has_entered = False
+    first_active_date: Optional[date] = None
+    port_peak = 0.0
+    bench_peak = 0.0
     port_mdd = 0.0
     bench_mdd = 0.0
     prev_bench_price: Optional[float] = None
@@ -584,7 +555,7 @@ def compute_benchmark_comparison(
     points: List[BenchmarkPoint] = []
     start_d = dates[0]
 
-    for idx, pt in enumerate(active_points):
+    for idx, pt in enumerate(history.points):
         # 1. Benchmark price on date pt.date
         cur_b_price: Optional[float] = None
         if base_bench is not None and sym in bench_df.columns and pt.date in bench_df.index:
@@ -605,12 +576,12 @@ def compute_benchmark_comparison(
 
         # 3. Mirror external cash flow into Shadow Portfolio
         if idx == 0:
-            opening_cf = first_pt.daily_cash_flow_twd if starts_from_empty else first_pt.net_assets_twd
+            opening_cf = first_pt.daily_cash_flow_twd if is_inception_window else first_pt.net_assets_twd
             if abs(opening_cf) > EPS:
                 net_window_invested += opening_cf
                 peak_positive_invested = max(peak_positive_invested, net_window_invested)
                 window_cash_flows.append((pt.date, opening_cf))
-                if starts_from_empty:
+                if is_inception_window:
                     cash_flow_events += 1
                 if cur_b_price is not None and cur_b_price > EPS:
                     if opening_cf > 0:
@@ -697,31 +668,45 @@ def compute_benchmark_comparison(
             shadow_ret_pct = 0.0
 
         # 6. Unitized NAV wealths for pure risk metrics (Drawdown, Volatility, Sharpe, Beta, Win Rate)
-        cur_nav = pt.nav_incl_div if include_dividends else pt.nav_excl_div
-        if cur_nav <= EPS:
-            cur_ret = pt.return_incl_div_pct if include_dividends else pt.return_excl_div_pct
-            cur_nav = max(EPS, 1.0 + cur_ret / 100.0)
-        p_unit_w = cur_nav / base_nav
+        is_active_today = abs(pt.net_assets_twd) > EPS or abs(pt.daily_cash_flow_twd) > EPS
+        if not has_entered and is_active_today:
+            has_entered = True
+            first_active_date = pt.date
+            # Before entering, wealth is 1.0 so Day-1 intraday drawdown is captured accurately
+            port_peak = 1.0
+            bench_peak = 1.0
 
-        if cur_b_price is not None and cur_b_price > EPS:
-            if prev_bench_price is None:
-                cur_bench_unit_wealth = 1.0
-            else:
-                b_daily_ret = (cur_b_price + day_b_div_per_share - prev_bench_price) / prev_bench_price
-                cur_bench_unit_wealth *= max(0.001, 1.0 + b_daily_ret)
-            prev_bench_price = cur_b_price
-            prev_bench_date = pt.date
-        b_unit_w = cur_bench_unit_wealth
+        if not has_entered:
+            p_unit_w = 1.0
+            b_unit_w = 1.0
+            p_dd = 0.0
+            b_dd = 0.0
+        else:
+            cur_nav = pt.nav_incl_div if include_dividends else pt.nav_excl_div
+            if cur_nav <= EPS:
+                cur_ret = pt.return_incl_div_pct if include_dividends else pt.return_excl_div_pct
+                cur_nav = max(EPS, 1.0 + cur_ret / 100.0)
+            p_unit_w = cur_nav / base_nav
+
+            if cur_b_price is not None and cur_b_price > EPS:
+                if prev_bench_price is None:
+                    cur_bench_unit_wealth = 1.0
+                else:
+                    b_daily_ret = (cur_b_price + day_b_div_per_share - prev_bench_price) / prev_bench_price
+                    cur_bench_unit_wealth *= max(0.001, 1.0 + b_daily_ret)
+                prev_bench_price = cur_b_price
+                prev_bench_date = pt.date
+            b_unit_w = cur_bench_unit_wealth
+
+            port_peak = max(port_peak, p_unit_w)
+            bench_peak = max(bench_peak, b_unit_w)
+            p_dd = ((p_unit_w / port_peak) - 1.0) * 100.0 if port_peak > EPS else 0.0
+            b_dd = ((b_unit_w / bench_peak) - 1.0) * 100.0 if bench_peak > EPS else 0.0
+            port_mdd = min(port_mdd, p_dd)
+            bench_mdd = min(bench_mdd, b_dd)
 
         port_unit_wealths.append(p_unit_w)
         bench_unit_wealths.append(b_unit_w)
-
-        port_peak = max(port_peak, p_unit_w)
-        bench_peak = max(bench_peak, b_unit_w)
-        p_dd = ((p_unit_w / port_peak) - 1.0) * 100.0 if port_peak > EPS else 0.0
-        b_dd = ((b_unit_w / bench_peak) - 1.0) * 100.0 if bench_peak > EPS else 0.0
-        port_mdd = min(port_mdd, p_dd)
-        bench_mdd = min(bench_mdd, b_dd)
 
         points.append(
             BenchmarkPoint(
@@ -748,15 +733,19 @@ def compute_benchmark_comparison(
     final_real_profit = round(final_real_val - net_window_invested, 2)
     final_shadow_profit = round(final_shadow_val - net_window_invested, 2)
 
-    cal_days = (dates[-1] - dates[0]).days
+    active_cal_days = (dates[-1] - first_active_date).days if first_active_date is not None else 0
     port_xirr = _compute_xirr_pct(window_cash_flows, dates[-1], final_real_val)
     shadow_xirr = (
         _compute_xirr_pct(window_cash_flows, dates[-1], final_shadow_val)
         if base_bench is not None
         else None
     )
-    port_cagr = _compute_cagr_pct(port_unit_wealths[-1], cal_days)
-    bench_cagr = _compute_cagr_pct(bench_unit_wealths[-1], cal_days) if base_bench is not None else None
+    port_cagr = _compute_cagr_pct(port_unit_wealths[-1], active_cal_days) if has_entered else None
+    bench_cagr = (
+        _compute_cagr_pct(bench_unit_wealths[-1], active_cal_days)
+        if (has_entered and base_bench is not None)
+        else None
+    )
 
     # Risk-adjusted analytics from aligned unitized daily returns
     port_vol: Optional[float] = None
@@ -773,15 +762,11 @@ def compute_benchmark_comparison(
         b_arr = np.array(bench_unit_wealths, dtype=float)
         raw_p_rets = p_arr[1:] / np.maximum(p_arr[:-1], EPS) - 1.0
         raw_b_rets = b_arr[1:] / np.maximum(b_arr[:-1], EPS) - 1.0
-        # Exclude completely empty/uninvested cash intervals (0 holdings both before & after, no cash flow)
-        # so out-of-market days never dilute volatility, drag down Sharpe, or distort Beta / Win Rate.
+        # Only include intervals where capital was invested entering day i (prev day had holdings)
+        # so leading or mid-window empty-cash periods never dilute volatility, drag down Sharpe,
+        # or distort Beta / Win Rate / TE / IR.
         in_market_mask = np.array(
-            [
-                (abs(active_points[i - 1].net_assets_twd) > EPS)
-                or (abs(active_points[i].net_assets_twd) > EPS)
-                or (abs(active_points[i].daily_cash_flow_twd) > EPS)
-                for i in range(1, len(active_points))
-            ],
+            [abs(history.points[i - 1].net_assets_twd) > EPS for i in range(1, len(history.points))],
             dtype=bool,
         )
         p_rets = raw_p_rets[in_market_mask]

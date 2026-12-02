@@ -14,11 +14,13 @@ import {
   YAxis,
 } from 'recharts'
 import {
+  Activity,
   ArrowLeftRight,
   BarChart3,
   BookOpen,
   Calendar,
   Coins,
+  Landmark,
   Loader2,
   Scale,
   Search,
@@ -663,44 +665,64 @@ export const BenchmarkPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 text-xs">
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <ArrowLeftRight className="h-4 w-4 text-blue-500 shrink-0" />
-              <span>1. 同日同額資金鏡像</span>
+              <span>1. 同日同額資金鏡像 & 空倉處理</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              每當真實帳戶發生<strong>自有資金進出</strong>（現股買賣、融資自備款／賣出淨收回／現償、質押借還），系統都在<strong>完全相同的日期</strong>與<strong>相同的台幣金額</strong>，依當日基準收盤價同步模擬買入或賣出等值基準份額（不重複計入融資借款，確保比較的是您的真實自有資金）。
+              每當真實帳戶發生<strong>外部自有資金進出</strong>（現股買賣、融資自備款／賣出淨收回／現償、質押借還），系統於<strong>完全相同日期</strong>與<strong>相同台幣金額</strong>依當日基準收盤價同步買賣等值基準份額（同日換股相抵後僅鏡像淨差額）。切換子區間時，若期初已有持倉即以期初淨資產買入基準；若為<strong>空倉期間</strong>，圖表保留完整區間日期並呈 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0%</code> 平線，影子不進場操作。
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <Landmark className="h-4 w-4 text-sky-500 shrink-0" />
+              <span>2. 融資與槓桿交易處理方式</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>融資買入</strong>時，影子投組<strong>會同步買入</strong>，但僅鏡像您實際掏出的<strong>自備款（總成本 − 融資借款）</strong>，不含向券商借來的款項（例：自備 40 萬、6 成融資買進 100 萬個股，兩邊皆從 40 萬起算，影子以 40 萬買進無槓桿大盤）。<strong>融資現償</strong>視同新增自有資金投入、影子同步加碼；<strong>融資賣出</strong>扣除借款與稅費利息後之淨收回現金，影子亦同步賣出等額份額。
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <Scale className="h-4 w-4 text-indigo-500 shrink-0" />
-              <span>2. 杜絕加減碼灌水</span>
+              <span>3. 報酬率（Modified Dietz）& XIRR</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              真實投組與影子投組共用完全相同的 <strong>Modified Dietz 時間加權平均本金</strong>計算報酬率（當日新投入資金時間權重為 0），且兩邊同時接收相同資金流；隨意新增大額買進或賣出皆不會虛增 Alpha，若切換至 1Y／6M 等子區間則以區間起點之真實淨資產作為影子投組初始本金。
+              真實與影子共用同一 <strong>Modified Dietz 時間加權平均本金</strong>計算累計報酬率：時間起點錨定於區間內<strong>第一筆實際資金進場日</strong>（不受開頭空倉稀釋），且當日新投入資金時間權重為 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0</code>，杜絕加減碼灌水 Alpha。<strong>XIRR</strong> 則將每筆資金流與期末價值折現求解內部年化報酬率（持有跨度滿 <strong>30 天</strong>才顯示）。
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <Coins className="h-4 w-4 text-amber-500 shrink-0" />
-              <span>3. 雙邊一致不含息 & 匯率統一</span>
+              <span>4. 雙邊一致不含息 & 匯率統一</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              我的投資組合與影子投組<strong>一律採不含息口徑</strong>計算（雙方皆不計入現金股利），確保對比價格指數（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^TWII</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^GSPC</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^SOX</code>）與 ETF（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0050.TW</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">QQQ</code>）基準完全一致；美股基準亦自動依歷史 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">USD/TWD</code> 換算為台幣。
+              我的投資組合與影子投組<strong>一律採不含息口徑</strong>計算（雙方皆不計入現金股利），確保對比價格指數（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^TWII</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^GSPC</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^SOX</code>）與 ETF（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0050.TW</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">QQQ</code>）基準完全一致；美股基準亦自動依當日歷史 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">USD/TWD</code> 換算為台幣。
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <Wallet className="h-4 w-4 text-emerald-500 shrink-0" />
-              <span>4. 實質超額損益判讀</span>
+              <span>5. 實質超額損益 & Alpha 判讀</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              <strong>實質超額損益 = 真實投組總價值 − 影子投組模擬價值</strong>。真實帳戶已納入實際交易手續費、證交稅與融資／質押利息，影子基準採無摩擦基準口徑；若全數只買 0050（無槓桿、零手續費）對比 0050.TW，兩者績效與資產價值將完全一致。
+              <strong>實質超額損益 = 真實投組總價值 − 影子投組模擬價值</strong>；<strong>Alpha = 真實報酬率 − 影子報酬率</strong>。真實帳戶已納入實際手續費、證交稅與融資／質押利息，影子基準採無摩擦口徑；若全數無槓桿、零手續費只買 0050 對比 0050.TW，兩者績效與資產價值將完全一致。
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+              <Activity className="h-4 w-4 text-rose-500 shrink-0" />
+              <span>6. 風險與相對指標（排除空倉日）</span>
+            </div>
+            <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+              <strong>最大回撤（MDD）</strong>僅於進場後追蹤單位淨值相對高點之最大跌幅（開頭空倉日固定為 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0%</code>）。年化波動率、夏普比率（<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">Rf = 1.5%</code>）、Beta、單日勝率、追蹤誤差（TE）與資訊比率（IR）僅取<strong>前一日有持倉的在市交易日</strong>計算，避免空倉稀釋波動或扭曲勝率（波動率需滿 <strong>5</strong> 個、夏普／Beta／TE／IR 需滿 <strong>20</strong> 個有效交易日，不足則顯示 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">—</code>）。
             </p>
           </div>
         </div>

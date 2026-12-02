@@ -595,9 +595,16 @@ def test_benchmark_1m_and_3m_identical_when_only_empty_cash_precedes_same_trades
     comp_1m = compute_benchmark_comparison(hist_1m, bench_prices, "^TWII", "1M", include_dividends=False)
     comp_3m = compute_benchmark_comparison(hist_3m, bench_prices, "^TWII", "3M", include_dividends=False)
 
-    assert comp_1m.start_date == date(2026, 11, 18)
-    assert comp_3m.start_date == date(2026, 11, 18)
-    assert comp_1m.trading_days == comp_3m.trading_days
+    # Leading empty days are preserved on the chart X-axis (NOT trimmed)
+    assert comp_1m.start_date == hist_1m.points[0].date
+    assert comp_3m.start_date == hist_3m.points[0].date
+    assert comp_3m.trading_days > comp_1m.trading_days
+    assert comp_1m.points[0].portfolio_return_pct == 0.0
+    assert comp_1m.points[0].benchmark_return_pct == 0.0
+    assert comp_1m.points[0].benchmark_drawdown_pct == 0.0
+    assert comp_3m.points[0].benchmark_drawdown_pct == 0.0
+
+    # Yet all performance & risk metrics remain 100% identical between 1M and 3M
     assert comp_1m.cash_flow_events_count == comp_3m.cash_flow_events_count == 3
     assert comp_1m.portfolio_period_return_pct == comp_3m.portfolio_period_return_pct
     assert comp_1m.benchmark_period_return_pct == comp_3m.benchmark_period_return_pct
@@ -617,7 +624,6 @@ def test_benchmark_1m_and_3m_identical_when_only_empty_cash_precedes_same_trades
     assert comp_1m.win_rate_pct == comp_3m.win_rate_pct
     assert comp_1m.tracking_error_pct == comp_3m.tracking_error_pct
     assert comp_1m.information_ratio == comp_3m.information_ratio
-    assert len(comp_1m.points) == len(comp_3m.points)
 
 
 
