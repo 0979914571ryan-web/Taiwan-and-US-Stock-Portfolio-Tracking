@@ -131,6 +131,8 @@ export const DashboardPage: React.FC = () => {
 
   const fx = summary.usd_twd_rate
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
+  const holdingsNetInvested =
+    summary.remaining_cost_twd - summary.total_margin_loan_twd - summary.total_pledge_loan_twd
   const unrealizedPnl = summary.unrealized_pnl_twd
   const unrealizedRet =
     summary.remaining_cost_twd > 0 ? (unrealizedPnl / summary.remaining_cost_twd) * 100 : 0
@@ -191,8 +193,8 @@ export const DashboardPage: React.FC = () => {
             <Landmark className="h-4 w-4 text-indigo-500" />
           </div>
           <div className="kpi-value">{fmt(summary.net_assets_twd)}</div>
-          <div className="kpi-sub">
-            淨投入本金 {fmt(summary.invested_capital_twd)}
+          <div className="kpi-sub" title="目前持倉剩餘成本扣除融資與質押借款本金">
+            淨投入本金 {fmt(holdingsNetInvested)}
           </div>
         </div>
 
