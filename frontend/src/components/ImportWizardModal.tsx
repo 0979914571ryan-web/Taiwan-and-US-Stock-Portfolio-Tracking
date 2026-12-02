@@ -207,19 +207,6 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     return () => window.removeEventListener('paste', handlePaste)
   }, [open, importSuccess])
 
-  if (!open || blockedOpen) return null
-
-  const addFiles = (incoming: FileList | File[]) => {
-    const arr = Array.from(incoming)
-    if (arr.length === 0) return
-    setFiles((prev) => [...prev, ...arr])
-    setError(null)
-  }
-
-  const removeFile = (idx: number) => {
-    setFiles((prev) => prev.filter((_, i) => i !== idx))
-  }
-
   // Live elapsed timer while AI parsing runs so user clearly sees progress
   useEffect(() => {
     if (!parsing) {
@@ -232,6 +219,19 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     }, 1000)
     return () => window.clearInterval(timer)
   }, [parsing])
+
+  if (!open || blockedOpen) return null
+
+  const addFiles = (incoming: FileList | File[]) => {
+    const arr = Array.from(incoming)
+    if (arr.length === 0) return
+    setFiles((prev) => [...prev, ...arr])
+    setError(null)
+  }
+
+  const removeFile = (idx: number) => {
+    setFiles((prev) => prev.filter((_, i) => i !== idx))
+  }
 
   const runParse = async () => {
     if (files.length === 0 && !rawText.trim()) {
