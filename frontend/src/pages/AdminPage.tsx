@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api/client'
+import { ModalPortal } from '../components/ModalPortal'
 import { useAuth } from '../context/AuthContext'
 import { usePreferences } from '../context/PreferencesContext'
 import type { AdminUserDetail } from '../types/api'
@@ -608,13 +609,14 @@ export const AdminPage: React.FC = () => {
 
       {/* Create User Modal */}
       {createOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setCreateOpen(false)
-          }}
-        >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl">
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setCreateOpen(false)
+            }}
+          >
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <h3 className="text-base font-bold flex items-center gap-2">
                 <UserPlus className="h-4 w-4 text-indigo-500" />
@@ -701,16 +703,18 @@ export const AdminPage: React.FC = () => {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Reset Password Modal */}
       {resetTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setResetTarget(null)
-          }}
-        >
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setResetTarget(null)
+            }}
+          >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <h3 className="text-sm font-bold flex items-center gap-2">
@@ -763,16 +767,18 @@ export const AdminPage: React.FC = () => {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* Delete User Confirmation Modal */}
       {deleteTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setDeleteTarget(null)
-          }}
-        >
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setDeleteTarget(null)
+            }}
+          >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
@@ -805,6 +811,7 @@ export const AdminPage: React.FC = () => {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

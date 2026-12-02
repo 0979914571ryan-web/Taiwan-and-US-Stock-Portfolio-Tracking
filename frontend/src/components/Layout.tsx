@@ -377,15 +377,15 @@ export const Layout: React.FC = () => {
               end={to === '/'}
               onClick={(e) => handleGuardedNavClick(e, to)}
               className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-1 text-[10px] sm:text-[11px] font-medium transition-colors ${
+                `flex flex-col items-center justify-center gap-1 min-w-0 px-0.5 text-[10px] sm:text-[11px] font-medium transition-colors ${
                   isActive
                     ? 'text-blue-600 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`
               }
             >
-              <Icon className="h-5 w-5" />
-              <span>{short}</span>
+              <Icon className="h-5 w-5 shrink-0" />
+              <span className="truncate max-w-full">{short}</span>
             </NavLink>
           ))}
         </div>

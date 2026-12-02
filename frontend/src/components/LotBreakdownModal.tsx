@@ -2,6 +2,7 @@ import React, { useEffect } from 'react'
 import { Lock, PlusCircle, TrendingDown, Unlock, X } from 'lucide-react'
 import type { HoldingItem, TxType } from '../types/api'
 import { usePreferences } from '../context/PreferencesContext'
+import { ModalPortal } from './ModalPortal'
 import { formatMoney, formatNumber, formatPct } from '../utils/format'
 
 interface LotBreakdownModalProps {
@@ -38,13 +39,14 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   if (!holding) return null
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90vh] flex flex-col">
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose()
+        }}
+      >
+        <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 px-6 py-4">
           <div>
             <div className="flex items-center gap-2">
@@ -233,5 +235,6 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

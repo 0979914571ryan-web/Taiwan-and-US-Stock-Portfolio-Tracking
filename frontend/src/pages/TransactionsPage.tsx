@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, CheckSquare, Edit2, Plus, Search, Sparkles
 import { api } from '../api/client'
 import { BulkEditTransactionsModal } from '../components/BulkEditTransactionsModal'
 import { ImportWizardModal } from '../components/ImportWizardModal'
+import { ModalPortal } from '../components/ModalPortal'
 import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
 import { usePreferences } from '../context/PreferencesContext'
 import type { Transaction, TransactionBulkUpdatePayload, TransactionPayload } from '../types/api'
@@ -710,12 +711,13 @@ export const TransactionsPage: React.FC = () => {
 
       {/* Friendly Confirmation Dialog */}
       {confirmState && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setConfirmState(null)
-          }}
-        >
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setConfirmState(null)
+            }}
+          >
           <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-500">
@@ -749,7 +751,8 @@ export const TransactionsPage: React.FC = () => {
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </ModalPortal>
       )}
 
       <TransactionFormModal

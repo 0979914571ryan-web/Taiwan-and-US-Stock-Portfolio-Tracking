@@ -33,6 +33,7 @@ import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useUnsavedGuard } from '../context/UnsavedGuardContext'
 import { useOnboarding } from '../context/OnboardingContext'
+import { ModalPortal } from '../components/ModalPortal'
 import type { Account, AccountPayload } from '../types/api'
 import { refreshAllPortfolioData } from '../utils/refreshAll'
 
@@ -1884,7 +1885,8 @@ export const SettingsPage: React.FC = () => {
 
       {/* Clear All Data Confirmation Modal */}
       {clearModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2 text-red-600 dark:text-red-400">
@@ -1934,15 +1936,17 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
       {/* Unsaved Broker Changes Confirmation Modal */}
       {pendingLeaveAction && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !paramsSaving) setPendingLeaveAction(null)
-          }}
-        >
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !paramsSaving) setPendingLeaveAction(null)
+            }}
+          >
           <div className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-white dark:bg-[#131C31] p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 text-amber-500">
@@ -2014,15 +2018,17 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
       {/* Delete Broker Confirmation Modal */}
       {deleteBrokerModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !brokerDeleting) setDeleteBrokerModal(null)
-          }}
-        >
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget && !brokerDeleting) setDeleteBrokerModal(null)
+            }}
+          >
           <div className="w-full max-w-md rounded-2xl border border-red-500/35 bg-white dark:bg-[#131C31] p-6 shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 text-red-500">
@@ -2064,6 +2070,7 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   )

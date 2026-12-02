@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { AlertTriangle, CheckSquare, Loader2, RefreshCw, X } from 'lucide-react'
 import type { Account, Transaction, TransactionBulkUpdatePayload } from '../types/api'
+import { ModalPortal } from './ModalPortal'
 
 interface BulkEditTransactionsModalProps {
   open: boolean
@@ -99,30 +100,31 @@ export const BulkEditTransactionsModal: React.FC<BulkEditTransactionsModalProps>
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !submitting) onClose()
-      }}
-    >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-          <div className="flex items-center gap-2">
-            <CheckSquare className="h-4 w-4 text-blue-500" />
-            <h2 className="text-base font-bold">批量修改交易紀錄（已選 {count} 筆）</h2>
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !submitting) onClose()
+        }}
+      >
+        <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3.5 sm:py-4 shrink-0">
+            <div className="flex items-center gap-2">
+              <CheckSquare className="h-4 w-4 text-blue-500" />
+              <h2 className="text-base font-bold">批量修改交易紀錄（已選 {count} 筆）</h2>
+            </div>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              title="關閉 (Esc)"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
-            title="關閉 (Esc)"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           <p className="text-xs text-slate-500 dark:text-slate-400">
             僅會更新您有指定或勾選的項目，其餘留空欄位皆維持各筆交易原值。
           </p>
@@ -354,7 +356,8 @@ export const BulkEditTransactionsModal: React.FC<BulkEditTransactionsModalProps>
             </button>
           </div>
         </form>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   )
 }

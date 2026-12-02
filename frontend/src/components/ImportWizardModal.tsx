@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import { useOnboarding } from '../context/OnboardingContext'
+import { ModalPortal } from './ModalPortal'
 import type { Account, AIConvertedRow, AIParseResponse } from '../types/api'
 
 interface ImportWizardModalProps {
@@ -322,8 +323,14 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
-      <div className="w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[92vh] flex flex-col">
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) handleSafeClose()
+        }}
+      >
+        <div className="w-full max-w-5xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -531,7 +538,7 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
                 value={userHint}
                 onChange={(e) => setUserHint(e.target.value)}
                 placeholder="選填提示給 AI（例如：全部都是融資、金額皆為台幣...）"
-                className="flex-1 min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
               />
 
               <button
@@ -866,5 +873,6 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
         </div>
       </div>
     </div>
+    </ModalPortal>
   )
 }

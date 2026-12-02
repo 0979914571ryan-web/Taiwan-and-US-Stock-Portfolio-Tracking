@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useOnboarding } from '../context/OnboardingContext'
 import { useUnsavedGuard } from '../context/UnsavedGuardContext'
+import { ModalPortal } from './ModalPortal'
 
 const STEPS = [
   {
@@ -66,13 +67,14 @@ export const OnboardingGuide: React.FC = () => {
     <>
       {/* ===== 歡迎 / 攔截提示視窗 ===== */}
       {welcomeOpen && blocked && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-label="首次使用導覽"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl my-auto">
+        <ModalPortal>
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="首次使用導覽"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-5 py-4">
               <div>
                 <h2 className="text-base font-bold">
@@ -94,7 +96,7 @@ export const OnboardingGuide: React.FC = () => {
               </button>
             </div>
 
-            <ol className="p-5 space-y-3">
+            <ol className="p-5 space-y-3 overflow-y-auto flex-1">
               {STEPS.map(({ no, title, desc, icon: Icon }) => {
                 const isCurrent = no === 1
                 return (
@@ -151,9 +153,10 @@ export const OnboardingGuide: React.FC = () => {
                 前往設定券商與手續費
                 <ArrowRight className="h-4 w-4" />
               </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
 
       {/* ===== 浮動導覽卡片 ===== */}

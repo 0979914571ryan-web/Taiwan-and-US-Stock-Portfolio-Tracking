@@ -89,20 +89,18 @@
   .seg-btn-active {
     @apply bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm hover:text-blue-600 dark:hover:text-blue-400;
   }
-  /* 頁面進場 */
+  /* 頁面進場（僅使用 opacity，避免 transform 在 <main> 建立 containing block 導致內部 fixed 彈窗跑偏） */
   .page-enter {
-    animation: pageEnter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: pageEnter 0.22s ease-out;
   }
 }
 
 @keyframes pageEnter {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

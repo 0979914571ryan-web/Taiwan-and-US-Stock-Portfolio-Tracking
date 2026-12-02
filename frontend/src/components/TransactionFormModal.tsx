@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp, SlidersHorizontal, X } from 'lucide-react'
 import type { Account, Transaction, TransactionPayload, TxType } from '../types/api'
 import { useOnboarding } from '../context/OnboardingContext'
+import { ModalPortal } from './ModalPortal'
 import { formatMoney, formatTWD, TX_TYPE_LABELS } from '../utils/format'
 
 export interface StockSuggestion {
@@ -467,25 +468,26 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl my-auto max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-5 py-4">
-          <h2 className="text-base font-bold">{initialTx ? '編輯交易' : '新增交易'}</h2>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            title="關閉 (Esc)"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose()
+        }}
+      >
+        <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3.5 sm:py-4 shrink-0">
+            <h2 className="text-base font-bold">{initialTx ? '編輯交易' : '新增交易'}</h2>
+            <button
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="關閉 (Esc)"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
           {error && (
             <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-400">
               {error}
@@ -493,7 +495,7 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
           )}
 
           {/* Row 1: Type + Date */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">類型</label>
               <select
@@ -1071,7 +1073,8 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
             </button>
           </div>
         </form>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   )
 }
