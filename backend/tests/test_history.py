@@ -463,6 +463,164 @@ def test_daily_mv_basis_matches_day_change_and_separates_leverage_return():
     assert day2.daily_paper_return_pct == pytest.approx(10.0)
 
 
+def test_modified_dietz_empty_opening_period_anchors_span_at_first_cash_flow():
+    """
+    If a sliced sub-period (e.g. 6M) starts with 0 net assets (empty cash period)
+    and capital enters halfway through followed by a second deposit halfway after that,
+    Modified Dietz must anchor total_span at the FIRST active cash flow date (weight 0.50,
+    not 0.25 diluted by the empty opening months).
+    """
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    # Earlier position bought & completely sold before the 6M sub-period starts (2025-07-01)
+    # Empty from 2025-07-01 .. 2025-09-30 (91 days), then:
+    # - 2025-10-01: BUY 1,000,000 @ 100 (day 0 of active span, weight = 1.0)
+    # - 2025-11-15: BUY 1,000,000 @ 100 (midpoint of 90-day span 10/01..12/30 -> weight = 45/90 = 0.5)
+    # - 2025-12-30: Price rises to 110 -> total value = 2,200,000, profit = +200,000
+    # Expected Modified Dietz avg_cap = 1,000,000 * 1.0 + 1,000,000 * 0.5 = 1,500,000
+    # Expected return = 200,000 / 1,500,000 = +13.33% (NOT 200,000 / 1,247,253 = +16.04%!)
+    txs = [
+        TxRecord(1, 1, date(2025, 1, 2), "BUY", "TW", "2330", "台積電", False, 1000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        TxRecord(2, 1, date(2025, 3, 3), "SELL", "TW", "2330", "台積電", False, 1000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        TxRecord(3, 1, date(2025, 10, 1), "BUY", "TW", "2330", "台積電", False, 10000, 100.0, "TWD", 1.0, 0.0, 0.0),
+        TxRecord(4, 1, date(2025, 11, 15), "BUY", "TW", "2330", "台積電", False, 10000, 100.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    prices = {
+        date(2025, 1, 2): 100.0,
+        date(2025, 7, 1): 100.0,
+        date(2025, 10, 1): 100.0,
+        date(2025, 11, 15): 100.0,
+        date(2025, 12, 30): 110.0,
+    }
+    hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series={"2330": prices},
+        fx_series={date(2025, 1, 2): 32.0},
+        range_key="6M",
+        as_of_date=date(2025, 12, 30),
+    )
+    bench_prices = {
+        date(2025, 7, 1): 100.0,
+        date(2025, 10, 1): 100.0,
+        date(2025, 11, 15): 100.0,
+        date(2025, 12, 30): 110.0,
+    }
+    comp = compute_benchmark_comparison(hist, bench_prices, "^TWII", "6M", include_dividends=False)
+    assert comp.portfolio_period_return_pct == pytest.approx(13.33, abs=0.05)
+    assert comp.benchmark_period_return_pct == pytest.approx(13.33, abs=0.05)
+    assert comp.alpha_pct == pytest.approx(0.0, abs=0.05)
+
+
+def test_benchmark_1m_and_3m_identical_when_only_empty_cash_precedes_same_trades():
+    """
+    If an account fully liquidated months ago and only re-entered within the last 1M,
+    1M and 3M contain the exact same trades with different lengths of leading empty cash days.
+    Empty pre-entry days must be excluded so 1M and 3M produce 100% identical returns,
+    benchmark drawdowns, volatility, Sharpe, Beta, Win Rate, TE, IR, and chart points.
+    """
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Old position fully liquidated in August
+        TxRecord(1, 1, date(2026, 7, 1), "BUY", "TW", "2330", "台積電", False, 100, 100.0, "TWD", 1.0, 0.0, 0.0),
+        TxRecord(2, 1, date(2026, 8, 20), "SELL", "TW", "2330", "台積電", False, 100, 95.0, "TWD", 1.0, 0.0, 0.0),
+        # Re-entry within the last 1M
+        TxRecord(3, 1, date(2026, 11, 18), "BUY", "TW", "3189", "景碩", False, 10, 590.0, "TWD", 1.0, 1.0, 0.0),
+        TxRecord(4, 1, date(2026, 11, 20), "BUY", "TW", "2330", "台積電", False, 1, 1990.0, "TWD", 1.0, 1.0, 0.0),
+        TxRecord(5, 1, date(2026, 11, 23), "BUY", "TW", "3189", "景碩", False, 10, 423.0, "TWD", 1.0, 1.0, 0.0),
+    ]
+    # Benchmark drops sharply during the empty period (Sep -> Nov 17), then rallies after Nov 18
+    bench_prices = {
+        date(2026, 7, 1): 45000.0,
+        date(2026, 9, 3): 46000.0,
+        date(2026, 10, 15): 38000.0,
+        date(2026, 11, 2): 44000.0,
+        date(2026, 11, 17): 36000.0,
+        date(2026, 11, 18): 37000.0,
+        date(2026, 11, 19): 36500.0,
+        date(2026, 11, 20): 37500.0,
+        date(2026, 11, 23): 38000.0,
+        date(2026, 11, 25): 39000.0,
+        date(2026, 11, 27): 39500.0,
+        date(2026, 12, 1): 40500.0,
+        date(2026, 12, 2): 41000.0,
+    }
+    price_series = {
+        "2330": {
+            date(2026, 7, 1): 100.0,
+            date(2026, 8, 20): 95.0,
+            date(2026, 11, 20): 1990.0,
+            date(2026, 11, 23): 2010.0,
+            date(2026, 11, 25): 2050.0,
+            date(2026, 11, 27): 2020.0,
+            date(2026, 12, 1): 2100.0,
+            date(2026, 12, 2): 2150.0,
+        },
+        "3189": {
+            date(2026, 11, 18): 579.0,
+            date(2026, 11, 19): 540.0,
+            date(2026, 11, 20): 480.0,
+            date(2026, 11, 23): 470.0,
+            date(2026, 11, 25): 520.0,
+            date(2026, 11, 27): 550.0,
+            date(2026, 12, 1): 580.0,
+            date(2026, 12, 2): 588.0,
+        },
+    }
+    fx_series = {date(2026, 7, 1): 32.0}
+
+    hist_1m = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series=price_series,
+        fx_series=fx_series,
+        range_key="1M",
+        as_of_date=date(2026, 12, 2),
+    )
+    hist_3m = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series=price_series,
+        fx_series=fx_series,
+        range_key="3M",
+        as_of_date=date(2026, 12, 2),
+    )
+
+    comp_1m = compute_benchmark_comparison(hist_1m, bench_prices, "^TWII", "1M", include_dividends=False)
+    comp_3m = compute_benchmark_comparison(hist_3m, bench_prices, "^TWII", "3M", include_dividends=False)
+
+    assert comp_1m.start_date == date(2026, 11, 18)
+    assert comp_3m.start_date == date(2026, 11, 18)
+    assert comp_1m.trading_days == comp_3m.trading_days
+    assert comp_1m.cash_flow_events_count == comp_3m.cash_flow_events_count == 3
+    assert comp_1m.portfolio_period_return_pct == comp_3m.portfolio_period_return_pct
+    assert comp_1m.benchmark_period_return_pct == comp_3m.benchmark_period_return_pct
+    assert comp_1m.alpha_pct == comp_3m.alpha_pct
+    assert comp_1m.portfolio_final_value_twd == comp_3m.portfolio_final_value_twd
+    assert comp_1m.shadow_final_value_twd == comp_3m.shadow_final_value_twd
+    assert comp_1m.excess_value_twd == comp_3m.excess_value_twd
+    assert comp_1m.portfolio_max_drawdown_pct == comp_3m.portfolio_max_drawdown_pct
+    assert comp_1m.benchmark_max_drawdown_pct == comp_3m.benchmark_max_drawdown_pct
+    # Benchmark drawdown must NOT reflect the Sep/Oct crash when shadow portfolio was still empty
+    assert comp_1m.benchmark_max_drawdown_pct > -5.0
+    assert comp_1m.portfolio_volatility_pct == comp_3m.portfolio_volatility_pct
+    assert comp_1m.benchmark_volatility_pct == comp_3m.benchmark_volatility_pct
+    assert comp_1m.portfolio_sharpe == comp_3m.portfolio_sharpe
+    assert comp_1m.benchmark_sharpe == comp_3m.benchmark_sharpe
+    assert comp_1m.beta == comp_3m.beta
+    assert comp_1m.win_rate_pct == comp_3m.win_rate_pct
+    assert comp_1m.tracking_error_pct == comp_3m.tracking_error_pct
+    assert comp_1m.information_ratio == comp_3m.information_ratio
+    assert len(comp_1m.points) == len(comp_3m.points)
+
+
+
 
 
 

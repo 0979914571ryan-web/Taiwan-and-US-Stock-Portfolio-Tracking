@@ -1,5 +1,5 @@
 import React from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -15,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Activity, AlertTriangle, Landmark, ShieldAlert, TrendingUp, Wallet } from 'lucide-react'
+import { Activity, AlertTriangle, Landmark, Loader2, ShieldAlert, TrendingUp, Wallet } from 'lucide-react'
 import { api } from '../api/client'
 import { AlertBanner } from '../components/AlertBanner'
 import { DailyPnlChartCard } from '../components/DailyPnlChartCard'
@@ -69,7 +69,12 @@ export const DashboardPage: React.FC = () => {
     isStatsGranularity
   )
 
-  const { data: summary, isLoading, error } = useQuery({
+  const {
+    data: summary,
+    isLoading,
+    isFetching: summaryFetching,
+    error,
+  } = useQuery({
     queryKey: ['portfolio-summary'],
     queryFn: () => api.getSummary(false),
     staleTime: 30 * 1000,
@@ -77,23 +82,34 @@ export const DashboardPage: React.FC = () => {
     refetchOnWindowFocus: true,
   })
 
-  const { data: history, error: historyError, isFetching: historyFetching } = useQuery({
+  const {
+    data: history,
+    error: historyError,
+    isLoading: historyLoading,
+    isFetching: historyFetching,
+  } = useQuery({
     queryKey: ['portfolio-history', historyRange],
     queryFn: () => api.getHistory(historyRange),
-    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
 
-  const { data: realizedStats, error: realizedError } = useQuery({
+  const {
+    data: realizedStats,
+    error: realizedError,
+    isLoading: realizedLoading,
+    isFetching: realizedFetching,
+  } = useQuery({
     queryKey: ['realized-stats', statsGranularity],
     queryFn: () => api.getRealizedStats(statsGranularity),
-    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
+
+  const isHistoryChartLoading = historyLoading || historyFetching
+  const isRealizedChartLoading = realizedLoading || realizedFetching
 
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
@@ -382,9 +398,6 @@ export const DashboardPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="section-title mr-2">資產走勢</h2>
-            {historyFetching && history && (
-              <span className="text-[11px] text-slate-400 animate-pulse">更新中…</span>
-            )}
             <div className="seg">
               {[
                 { key: 'net', label: '淨資產' },
@@ -423,7 +436,12 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="h-72 sm:h-80 w-full">
-          {historyError ? (
+          {isHistoryChartLoading ? (
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
+              <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+              <span>載入中…</span>
+            </div>
+          ) : historyError ? (
             <div className="h-full flex items-center justify-center text-sm text-red-500">
               無法載入歷史資產走勢：{historyError instanceof Error ? historyError.message : '未知錯誤'}
             </div>
@@ -517,7 +535,12 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {allocSlices.length > 0 ? (
+          {summaryFetching ? (
+            <div className="h-64 flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
+              <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+              <span>載入中…</span>
+            </div>
+          ) : allocSlices.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -597,7 +620,12 @@ export const DashboardPage: React.FC = () => {
           </div>
 
           <div className="h-60">
-            {realizedError ? (
+            {isRealizedChartLoading ? (
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
+                <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+                <span>載入中…</span>
+              </div>
+            ) : realizedError ? (
               <div className="h-full flex items-center justify-center text-sm text-red-500">
                 無法載入已實現統計：{realizedError instanceof Error ? realizedError.message : '未知錯誤'}
               </div>

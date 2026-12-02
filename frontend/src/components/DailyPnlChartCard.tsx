@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Bar,
   BarChart,
@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3, Loader2 } from 'lucide-react'
 import { api } from '../api/client'
 import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
@@ -73,11 +73,12 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
   const { data: history, isLoading, isFetching, error } = useQuery({
     queryKey: ['portfolio-history', range],
     queryFn: () => api.getHistory(range),
-    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
+
+  const isChartLoading = isLoading || isFetching
 
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
@@ -135,9 +136,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
           <div className="flex items-center gap-2 mr-1">
             <BarChart3 className="h-4 w-4 text-blue-500" />
             <h2 className="text-base font-bold">每日損益</h2>
-            {isFetching && history && (
-              <span className="text-[11px] text-slate-400 animate-pulse">更新中…</span>
-            )}
           </div>
 
           <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
@@ -180,7 +178,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
             ))}
           </div>
 
-          {chartData.length > 0 && (
+          {!isChartLoading && chartData.length > 0 && (
             <div className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 px-2.5 py-1 text-xs">
               <span className="text-slate-500 dark:text-slate-400">區間累計損益</span>
               <span className={`font-bold tabular-nums ${pnlText(totalPnlTwd)}`}>
@@ -190,7 +188,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
           )}
         </div>
 
-        <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+        <div className="ml-auto shrink-0 inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
           {RANGES.map((r) => (
             <button
               key={r}
@@ -210,8 +208,11 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
 
       {/* Daily P&L Bar Chart */}
       <div className="h-64 sm:h-72 w-full">
-        {isLoading ? (
-          <div className="h-full rounded-xl bg-slate-100 dark:bg-slate-800/50 animate-pulse" />
+        {isChartLoading ? (
+          <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
+            <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+            <span>載入中…</span>
+          </div>
         ) : error ? (
           <div className="h-full flex items-center justify-center text-sm text-red-500">
             載入每日損益失敗：{error instanceof Error ? error.message : '未知錯誤'}

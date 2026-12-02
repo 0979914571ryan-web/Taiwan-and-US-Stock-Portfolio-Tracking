@@ -457,12 +457,17 @@ def get_benchmark_presets(_: User = Depends(get_current_user)):
 @router.get("/benchmark", response_model=BenchmarkResponse)
 def get_benchmark_comparison(
     symbol: str = Query(default="^TWII"),
-    range: str = Query(default="1Y", pattern="^(1M|3M|6M|YTD|1Y|ALL|1m|3m|6m|ytd|1y|all)$"),
-    include_dividends: bool = Query(default=True),
+    range: str = Query(default="6M", pattern="^(1M|3M|6M|YTD|1Y|ALL|1m|3m|6m|ytd|1y|all)$"),
+    include_dividends: bool = Query(default=False),
     db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
     effective_user: User = Depends(get_effective_user),
 ):
+    # Strictly compare price-only (不含息) on BOTH real portfolio and shadow benchmark
+    # so price indices (^TWII / ^GSPC / ^SOX) and ETFs stay 100% apples-to-apples.
+    _ = include_dividends
+    effective_include_dividends = False
+
     history = get_portfolio_history(
         range=range,
         db=db,
@@ -470,20 +475,13 @@ def get_benchmark_comparison(
         effective_user=effective_user,
     )
     if not history.points:
-        return compute_benchmark_comparison(history, {}, symbol, range.upper(), include_dividends)
+        return compute_benchmark_comparison(history, {}, symbol, range.upper(), effective_include_dividends)
 
     start_d = history.points[0].date
     end_d = history.points[-1].date
     bench_prices = dict(provider.get_benchmark_history(db, symbol, start_d, end_d))
-    bench_divs = None
     sym_upper = symbol.strip().upper()
     is_tw_bench = (sym_upper == "^TWII") or is_tw_symbol(sym_upper)
-    if include_dividends and not sym_upper.startswith("^"):
-        bench_mkt = "TW" if is_tw_bench else "US"
-        try:
-            bench_divs = dict(_fetch_dividends_safe(provider, db, sym_upper, bench_mkt, start_d, end_d))
-        except Exception:
-            bench_divs = None
 
     # Convert USD-denominated benchmarks (^GSPC, ^SOX, ^IXIC, QQQ, VOO, SPY, etc.) into TWD
     # using historical USD/TWD FX so Shadow Portfolio compares apples-to-apples against TWD net assets.
@@ -505,14 +503,12 @@ def get_benchmark_comparison(
             return fx_map[sorted_fx_dates[0]] if sorted_fx_dates else fallback_fx
 
         bench_prices = {d: px * _fx_for_date(d) for d, px in bench_prices.items()}
-        if bench_divs:
-            bench_divs = {d: dv * _fx_for_date(d) for d, dv in bench_divs.items()}
 
     return compute_benchmark_comparison(
         history=history,
         benchmark_prices=bench_prices,
         benchmark_symbol=symbol,
         range_key=range.upper(),
-        include_dividends=include_dividends,
-        benchmark_dividends=bench_divs,
+        include_dividends=effective_include_dividends,
+        benchmark_dividends=None,
     )

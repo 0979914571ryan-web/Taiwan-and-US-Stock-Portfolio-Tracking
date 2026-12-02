@@ -1163,8 +1163,10 @@ def test_us_benchmark_fx_conversion_and_import_safety(client: TestClient):
 
     # US benchmark (^GSPC) returns reflect USD/TWD FX movement (MockMarketDataProvider: start fx 31.5 -> end fx 32.0, bench 100 -> 105)
     # Raw USD return = +5.0%; FX-converted TWD return = (105*32.0 / (100*31.5) - 1) * 100 = +6.67%
-    r_bench = client.get("/api/portfolio/benchmark?symbol=%5EGSPC&range=ALL", headers=headers)
+    # Endpoint strictly enforces price-only (include_dividends=False) even if caller passes include_dividends=true
+    r_bench = client.get("/api/portfolio/benchmark?symbol=%5EGSPC&range=ALL&include_dividends=true", headers=headers)
     assert r_bench.status_code == 200, r_bench.text
+    assert r_bench.json()["include_dividends"] is False
     bench_ret = r_bench.json()["benchmark_period_return_pct"]
     assert bench_ret > 6.0  # Strictly greater than raw 5.0% USD return due to TWD depreciation (31.5 -> 32.0)
 

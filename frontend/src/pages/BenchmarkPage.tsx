@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -19,6 +19,7 @@ import {
   BookOpen,
   Calendar,
   Coins,
+  Loader2,
   Scale,
   Search,
   ShieldCheck,
@@ -47,7 +48,6 @@ const isRangeKey = (v: unknown): v is RangeKey =>
 const isChartMode = (v: unknown): v is ChartMode =>
   v === 'return' || v === 'value' || v === 'excess' || v === 'drawdown'
 const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
-const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean'
 
 function fmtOptPct(val: number | null | undefined, signed = false): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—'
@@ -79,11 +79,6 @@ export const BenchmarkPage: React.FC = () => {
   )
   const [customInput, setCustomInput] = useState('')
   const [range, setRange] = useChartPreference<RangeKey>('benchmark_range', '6M', isRangeKey)
-  const [includeDividends, setIncludeDividends] = useChartPreference<boolean>(
-    'benchmark_include_dividends',
-    true,
-    isBoolean
-  )
   const [chartMode, setChartMode] = useChartPreference<ChartMode>(
     'benchmark_chart_mode',
     'return',
@@ -97,14 +92,16 @@ export const BenchmarkPage: React.FC = () => {
     refetchInterval: refetchIntervalMs,
   })
 
-  const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: ['portfolio-benchmark', symbol, range, includeDividends],
-    queryFn: () => api.getBenchmark(symbol, range, includeDividends),
-    placeholderData: keepPreviousData,
+  const { data: rawData, isLoading, isFetching, error } = useQuery({
+    queryKey: ['portfolio-benchmark', symbol, range],
+    queryFn: () => api.getBenchmark(symbol, range, false),
     staleTime: 60 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
+
+  const isChartLoading = isLoading || isFetching
+  const data = isChartLoading ? undefined : rawData
 
   const fx = summary?.usd_twd_rate ?? 32.0
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
@@ -147,9 +144,6 @@ export const BenchmarkPage: React.FC = () => {
             <h1 className="page-title flex items-center gap-2">
               <BarChart3 className="h-6 w-6 text-blue-500" />
               績效對比
-              {isFetching && data && (
-                <span className="text-xs font-normal text-slate-400 animate-pulse">更新中…</span>
-              )}
             </h1>
             <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -157,27 +151,8 @@ export const BenchmarkPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            將真實帳戶的每一筆自有資金進出，於完全相同的日期與台幣金額同步模擬買賣基準標的，真實對比「主動操作」與「同期改買大盤」的績效差距
+            將真實帳戶的每一筆自有資金進出，於完全相同的日期與台幣金額同步模擬買賣基準標的（雙邊一律採不含息口徑），真實對比「主動操作」與「同期改買大盤」的績效差距
           </p>
-        </div>
-
-        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 text-xs">
-          <button
-            onClick={() => setIncludeDividends(false)}
-            className={`rounded-lg px-3 py-1.5 font-medium transition ${
-              !includeDividends ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            不含息
-          </button>
-          <button
-            onClick={() => setIncludeDividends(true)}
-            className={`rounded-lg px-3 py-1.5 font-medium transition ${
-              includeDividends ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            含息總報酬
-          </button>
         </div>
       </div>
 
@@ -226,7 +201,7 @@ export const BenchmarkPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="card p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            我的投資組合（{includeDividends ? '含息' : '不含息'}）
+            我的投資組合（不含息）
           </div>
           <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
             {data ? formatPct(data.portfolio_period_return_pct) : '—'}
@@ -284,37 +259,29 @@ export const BenchmarkPage: React.FC = () => {
 
       {/* Main Chart Card */}
       <div className="card p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
-              {[
-                { key: 'return' as const, label: '累計報酬率 (%)' },
-                { key: 'value' as const, label: `資產價值 (${displayCurrency})` },
-                { key: 'excess' as const, label: '超額報酬 (Alpha)' },
-                { key: 'drawdown' as const, label: '歷史回撤' },
-              ].map((m) => (
-                <button
-                  key={m.key}
-                  onClick={() => setChartMode(m.key)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition ${
-                    chartMode === m.key
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            {data?.start_date && data?.end_date && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                <Calendar className="h-3.5 w-3.5" />
-                {data.start_date} ~ {data.end_date}（{data.trading_days} 個交易日）
-              </span>
-            )}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+          <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+            {[
+              { key: 'return' as const, label: '累計報酬率 (%)' },
+              { key: 'value' as const, label: `資產價值 (${displayCurrency})` },
+              { key: 'excess' as const, label: '超額報酬 (Alpha)' },
+              { key: 'drawdown' as const, label: '歷史回撤' },
+            ].map((m) => (
+              <button
+                key={m.key}
+                onClick={() => setChartMode(m.key)}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  chartMode === m.key
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
 
-          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+          <div className="ml-auto shrink-0 inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
             {RANGES.map((r) => (
               <button
                 key={r}
@@ -331,10 +298,22 @@ export const BenchmarkPage: React.FC = () => {
           </div>
         </div>
 
+        {data?.start_date && data?.end_date ? (
+          <div className="mb-3 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <Calendar className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {data.start_date} ~ {data.end_date}（{data.trading_days} 個交易日）
+            </span>
+          </div>
+        ) : (
+          <div className="mb-2" />
+        )}
+
         <div className="h-80 sm:h-96">
-          {isLoading ? (
-            <div className="h-full flex items-center justify-center text-sm text-slate-400">
-              正在執行影子投組資金流鏡像模擬...
+          {isChartLoading ? (
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
+              <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+              <span>載入中…</span>
             </div>
           ) : error ? (
             <div className="h-full flex items-center justify-center text-sm text-red-500">
@@ -544,7 +523,7 @@ export const BenchmarkPage: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
                   <tr>
-                    <td className="py-2.5 font-medium">期末總價值（{includeDividends ? '含累計股利' : '不含息'}）</td>
+                    <td className="py-2.5 font-medium">期末總價值（不含息）</td>
                     <td className="py-2.5 text-right font-semibold">
                       {fmt(data.portfolio_final_value_twd)}
                     </td>
@@ -708,10 +687,10 @@ export const BenchmarkPage: React.FC = () => {
           <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/60 p-3.5 space-y-1.5">
             <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
               <Coins className="h-4 w-4 text-amber-500 shrink-0" />
-              <span>3. 含息／不含息同口徑</span>
+              <span>3. 雙邊一致不含息 & 匯率統一</span>
             </div>
             <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-              選擇「<strong>含息總報酬</strong>」時，真實帳戶計入所有現金股利，影子投組亦依模擬持有之基準份額於除息日同步計入該標的配息（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0050.TW</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">QQQ</code>）；價格指數（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^TWII</code>）本身無配息則僅計價格變動。
+              我的投資組合與影子投組<strong>一律採不含息口徑</strong>計算（雙方皆不計入現金股利），確保對比價格指數（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^TWII</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^GSPC</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">^SOX</code>）與 ETF（如 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">0050.TW</code>、<code className="px-1 rounded bg-slate-100 dark:bg-slate-800">QQQ</code>）基準完全一致；美股基準亦自動依歷史 <code className="px-1 rounded bg-slate-100 dark:bg-slate-800">USD/TWD</code> 換算為台幣。
             </p>
           </div>
 
