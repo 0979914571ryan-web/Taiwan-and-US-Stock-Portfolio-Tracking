@@ -13,7 +13,7 @@ type SortKey = 'mv_desc' | 'pnl_desc' | 'ret_desc' | 'day_desc'
 
 export const HoldingsPage: React.FC = () => {
   const queryClient = useQueryClient()
-  const { pnlText, pnlBadge, formatVal, displayCurrency, refetchIntervalMs } =
+  const { pnlText, pnlBadge, formatVal, maskText, displayCurrency, refetchIntervalMs } =
     usePreferences()
   const [marketFilter, setMarketFilter] = useState<string>('ALL')
   const [posFilter, setPosFilter] = useState<string>('ALL')
@@ -189,7 +189,7 @@ export const HoldingsPage: React.FC = () => {
                   <th className="px-4 py-3 text-left font-medium">標的</th>
                   <th className="px-4 py-3 text-left font-medium">部位與擔保狀態</th>
                   <th className="px-4 py-3 text-right font-medium">總股數 / 可用</th>
-                  <th className="px-4 py-3 text-right font-medium">
+                  <th className="px-4 py-3 text-right font-medium" title="不含買進手續費">
                     FIFO 均價 ({displayCurrency})
                   </th>
                   <th className="px-4 py-3 text-right font-medium">現價 (原幣)</th>
@@ -250,7 +250,12 @@ export const HoldingsPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      {formatVal(h.avg_cost_twd, summary?.usd_twd_rate)}
+                      <div>{formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 2)}</div>
+                      {h.currency !== displayCurrency && (
+                        <div className="text-[11px] text-slate-400">
+                          {maskText(formatMoney(h.avg_cost_orig, h.currency, 2))}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div>{formatMoney(h.current_price, h.currency, 2)}</div>
@@ -342,7 +347,8 @@ export const HoldingsPage: React.FC = () => {
                   <div>
                     <div className="text-slate-400 text-[11px]">現價 / 均價({displayCurrency})</div>
                     <div className="font-medium">
-                      {formatMoney(h.current_price, h.currency, 2)} / {formatVal(h.avg_cost_twd, summary?.usd_twd_rate)}
+                      {formatMoney(h.current_price, h.currency, 2)} /{' '}
+                      {formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 2)}
                     </div>
                   </div>
                   <div className="text-right">

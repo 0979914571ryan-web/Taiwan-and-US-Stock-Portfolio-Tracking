@@ -10,7 +10,8 @@ export function formatDisplayCurrency(
   twdVal: number,
   displayCurrency: DisplayCurrency = 'TWD',
   usdTwdRate = 32.0,
-  showSign = false
+  showSign = false,
+  twdDecimals = 0
 ): string {
   if (displayCurrency === 'USD') {
     const rate = usdTwdRate > 0 ? usdTwdRate : 32.0
@@ -22,6 +23,12 @@ export function formatDisplayCurrency(
     })}`
   }
   const sign = showSign && twdVal > 0 ? '+' : twdVal < 0 ? '-' : ''
+  if (twdDecimals > 0) {
+    return `${sign}NT$ ${Math.abs(twdVal).toLocaleString('zh-TW', {
+      minimumFractionDigits: twdDecimals,
+      maximumFractionDigits: twdDecimals,
+    })}`
+  }
   return `${sign}NT$ ${Math.round(Math.abs(twdVal)).toLocaleString('zh-TW')}`
 }
 

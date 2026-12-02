@@ -66,6 +66,10 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
             <div className="mt-1 flex flex-wrap gap-4 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span>總股數：{formatNumber(holding.quantity, 4)}</span>
               <span>可用：{formatNumber(holding.available_qty, 4)}</span>
+              <span>
+                FIFO 均價（不含手續費）：
+                {formatVal(holding.avg_cost_twd, usdTwdRate, false, 2)}
+              </span>
               {holding.collateral_locked_qty > 0 && (
                 <span className="text-indigo-500 font-medium">
                   抵繳鎖定：{formatNumber(holding.collateral_locked_qty, 4)} 股（折數 {(holding.collateral_haircut * 100).toFixed(0)}%）
