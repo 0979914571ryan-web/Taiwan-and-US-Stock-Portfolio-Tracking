@@ -34,6 +34,7 @@ export interface AdminUserDetail {
 }
 
 export interface AdminOverviewResponse {
+  generated_at: string
   total_users: number
   admin_count: number
   active_users_count: number

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -152,6 +152,7 @@ def get_admin_overview(
         )
 
     return AdminOverviewResponse(
+        generated_at=datetime.now(timezone.utc).replace(tzinfo=None),
         total_users=len(users),
         admin_count=sum(1 for u in users if u.is_admin),
         active_users_count=active_users,

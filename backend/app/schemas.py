@@ -112,6 +112,7 @@ class AdminUserDetail(BaseModel):
 
 
 class AdminOverviewResponse(BaseModel):
+    generated_at: datetime
     total_users: int
     admin_count: int
     active_users_count: int

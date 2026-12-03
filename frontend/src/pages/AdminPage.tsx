@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Clock3,
   Eye,
   KeyRound,
   Landmark,
@@ -223,6 +224,10 @@ export const AdminPage: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             全站用戶資產總覽、帳號與權限管理、一鍵切換用戶檢視與系統服務維護
+          </p>
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <Clock3 className="h-3 w-3" />
+            上次更新時間：{formatDateTime(overview.generated_at)}
           </p>
         </div>
 

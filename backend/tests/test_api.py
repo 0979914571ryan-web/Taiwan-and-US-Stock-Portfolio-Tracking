@@ -507,6 +507,7 @@ def test_admin_console_endpoints_and_security_guards(client: TestClient):
     ov = client.get("/api/admin/overview", headers=boss_headers)
     assert ov.status_code == 200, ov.text
     ov_data = ov.json()
+    assert datetime.fromisoformat(ov_data["generated_at"].replace("Z", "+00:00"))
     assert ov_data["total_users"] == 2
     assert ov_data["admin_count"] == 1
     assert ov_data["active_users_count"] == 1
