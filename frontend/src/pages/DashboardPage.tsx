@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Area,
@@ -39,7 +39,6 @@ export const DashboardPage: React.FC = () => {
   const { theme } = useTheme()
   const {
     displayCurrency,
-    privacyMode,
     refetchIntervalMs,
     pnlText,
     pnlBadge,
@@ -72,7 +71,6 @@ export const DashboardPage: React.FC = () => {
   const {
     data: summary,
     isLoading,
-    isFetching: summaryFetching,
     error,
   } = useQuery({
     queryKey: ['portfolio-summary'],
@@ -86,7 +84,6 @@ export const DashboardPage: React.FC = () => {
     data: history,
     error: historyError,
     isLoading: historyLoading,
-    isFetching: historyFetching,
   } = useQuery({
     queryKey: ['portfolio-history', historyRange],
     queryFn: () => api.getHistory(historyRange),
@@ -99,7 +96,6 @@ export const DashboardPage: React.FC = () => {
     data: realizedStats,
     error: realizedError,
     isLoading: realizedLoading,
-    isFetching: realizedFetching,
   } = useQuery({
     queryKey: ['realized-stats', statsGranularity],
     queryFn: () => api.getRealizedStats(statsGranularity),
@@ -108,8 +104,31 @@ export const DashboardPage: React.FC = () => {
     refetchOnWindowFocus: true,
   })
 
-  const isHistoryChartLoading = historyLoading || historyFetching
-  const isRealizedChartLoading = realizedLoading || realizedFetching
+  const isHistoryChartLoading = historyLoading
+  const isRealizedChartLoading = realizedLoading
+  const fx = summary?.usd_twd_rate ?? 32.0
+  const historyChartData = useMemo(
+    () =>
+      (history?.points || []).map((pt) => ({
+        date: pt.date,
+        value: convertVal(
+          historyMetric === 'mv' ? pt.total_market_value_twd : pt.net_assets_twd,
+          fx
+        ),
+        debt: convertVal(pt.total_debt_twd, fx),
+      })),
+    [history, historyMetric, fx, convertVal]
+  )
+
+  const realizedChartData = useMemo(
+    () =>
+      (realizedStats?.buckets || []).map((b) => ({
+        ...b,
+        realized_display: convertVal(b.realized_pnl_twd, fx),
+        dividend_display: convertVal(b.dividend_twd, fx),
+      })),
+    [realizedStats, fx, convertVal]
+  )
 
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
@@ -145,7 +164,6 @@ export const DashboardPage: React.FC = () => {
     )
   }
 
-  const fx = summary.usd_twd_rate
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
   const holdingsNetInvested =
     summary.remaining_cost_twd - summary.total_margin_loan_twd - summary.total_pledge_loan_twd
@@ -160,21 +178,6 @@ export const DashboardPage: React.FC = () => {
     .reduce((acc, h) => acc + h.day_change_twd, 0)
   const risk = summary.risk
   const allocSlices = summary.allocations[allocTab] || []
-
-  const historyChartData = (history?.points || []).map((pt) => ({
-    date: pt.date,
-    value: convertVal(
-      historyMetric === 'mv' ? pt.total_market_value_twd : pt.net_assets_twd,
-      fx
-    ),
-    debt: convertVal(pt.total_debt_twd, fx),
-  }))
-
-  const realizedChartData = (realizedStats?.buckets || []).map((b) => ({
-    ...b,
-    realized_display: convertVal(b.realized_pnl_twd, fx),
-    dividend_display: convertVal(b.dividend_twd, fx),
-  }))
 
   return (
     <div className="space-y-6">
@@ -460,13 +463,11 @@ export const DashboardPage: React.FC = () => {
                   tick={{ fontSize: 11, fill: axisColor }}
                   width={72}
                   tickFormatter={(v) =>
-                    privacyMode
-                      ? '••••'
-                      : Math.abs(v) >= 1_000_000
-                        ? `${(v / 1_000_000).toFixed(1)}M`
-                        : Math.abs(v) >= 1000
-                          ? `${(v / 1000).toFixed(0)}K`
-                          : `${v}`
+                    Math.abs(v) >= 1_000_000
+                      ? `${(v / 1_000_000).toFixed(1)}M`
+                      : Math.abs(v) >= 1000
+                        ? `${(v / 1000).toFixed(0)}K`
+                        : `${v}`
                   }
                 />
                 <Tooltip
@@ -474,11 +475,9 @@ export const DashboardPage: React.FC = () => {
                   itemStyle={tooltipItemStyle}
                   labelStyle={tooltipLabelStyle}
                   formatter={(val: number) => [
-                    privacyMode
-                      ? '••••••'
-                      : displayCurrency === 'USD'
-                        ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                        : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
+                    displayCurrency === 'USD'
+                      ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
                     historyMetric === 'mv' ? '總市值' : '淨資產',
                   ]}
                 />
@@ -489,6 +488,7 @@ export const DashboardPage: React.FC = () => {
                   strokeWidth={2.2}
                   fill="url(#equityGrad)"
                   dot={false}
+                  isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -535,12 +535,7 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {summaryFetching ? (
-            <div className="h-64 flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
-              <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
-              <span>載入中…</span>
-            </div>
-          ) : allocSlices.length > 0 ? (
+          {allocSlices.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -554,6 +549,7 @@ export const DashboardPage: React.FC = () => {
                       innerRadius={44}
                       outerRadius={76}
                       paddingAngle={2}
+                      isAnimationActive={false}
                       label={({ name, percent }) =>
                         percent >= 0.04 ? `${name} ${(percent * 100).toFixed(0)}%` : ''
                       }
@@ -638,11 +634,9 @@ export const DashboardPage: React.FC = () => {
                     tick={{ fontSize: 11, fill: axisColor }}
                     width={64}
                     tickFormatter={(v) =>
-                      privacyMode
-                        ? '••••'
-                        : Math.abs(v) >= 1000
-                          ? `${(v / 1000).toFixed(0)}K`
-                          : `${v}`
+                      Math.abs(v) >= 1000
+                        ? `${(v / 1000).toFixed(0)}K`
+                        : `${v}`
                     }
                   />
                   <Tooltip
@@ -650,11 +644,9 @@ export const DashboardPage: React.FC = () => {
                     itemStyle={tooltipItemStyle}
                     labelStyle={tooltipLabelStyle}
                     formatter={(val: number, name: string) => [
-                      privacyMode
-                        ? '••••••'
-                        : displayCurrency === 'USD'
-                          ? `${val > 0 ? '+' : val < 0 ? '-' : ''}$${Math.abs(val).toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : `${val > 0 ? '+' : val < 0 ? '-' : ''}NT$ ${Math.round(Math.abs(val)).toLocaleString('zh-TW')}`,
+                      displayCurrency === 'USD'
+                        ? `${val > 0 ? '+' : val < 0 ? '-' : ''}$${Math.abs(val).toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : `${val > 0 ? '+' : val < 0 ? '-' : ''}NT$ ${Math.round(Math.abs(val)).toLocaleString('zh-TW')}`,
                       name === 'realized_display' ? '已實現損益' : '現金股利',
                     ]}
                   />
@@ -662,12 +654,22 @@ export const DashboardPage: React.FC = () => {
                     formatter={(v) => (v === 'realized_display' ? '已實現損益' : '現金股利')}
                     wrapperStyle={{ fontSize: '12px', color: tooltipTextColor }}
                   />
-                  <Bar dataKey="realized_display" fill={upColorHex} radius={[4, 4, 0, 0]}>
+                  <Bar
+                    dataKey="realized_display"
+                    fill={upColorHex}
+                    radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
+                  >
                     {realizedChartData.map((b, idx) => (
                       <Cell key={idx} fill={b.realized_display >= 0 ? upColorHex : downColorHex} />
                     ))}
                   </Bar>
-                  <Bar dataKey="dividend_display" fill="#F59E0B" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="dividend_display"
+                    fill="#F59E0B"
+                    radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             ) : (

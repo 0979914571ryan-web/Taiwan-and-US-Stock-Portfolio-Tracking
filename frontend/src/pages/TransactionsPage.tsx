@@ -19,7 +19,7 @@ function cleanDividendNote(note?: string | null): string {
 
 export const TransactionsPage: React.FC = () => {
   const queryClient = useQueryClient()
-  const { pnlText, maskText, refetchIntervalMs } = usePreferences()
+  const { pnlText, refetchIntervalMs } = usePreferences()
   const [subTab, setSubTab] = useState<'transactions' | 'dividends'>('transactions')
   const [typeFilter, setTypeFilter] = useState<string>('')
   const [accountFilter, setAccountFilter] = useState<string>('')
@@ -601,16 +601,16 @@ export const TransactionsPage: React.FC = () => {
                         : formatExactNumber(t.quantity)}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.fee > 0 ? maskText(formatExactMoney(t.fee, t.currency)) : '—'}
+                      {t.fee > 0 ? formatExactMoney(t.fee, t.currency) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.tax > 0 ? maskText(formatExactMoney(t.tax, t.currency)) : '—'}
+                      {t.tax > 0 ? formatExactMoney(t.tax, t.currency) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
                       {t.currency === 'USD' ? formatExactNumber(t.fx_rate) : '—'}
                     </td>
                     <td className="px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
-                      {t.loan_amount ? maskText(formatExactMoney(t.loan_amount, 'TWD')) : ''}
+                      {t.loan_amount ? formatExactMoney(t.loan_amount, 'TWD') : ''}
                       {t.collateral_haircut ? `折數 ${formatExactNumber(t.collateral_haircut * 100)}%` : ''}
                       {!t.loan_amount && !t.collateral_haircut ? '—' : ''}
                     </td>
@@ -687,14 +687,12 @@ export const TransactionsPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3 text-right text-slate-500 whitespace-nowrap">
                       {d.dividend_type === 'CASH'
-                        ? maskText(
-                            `${formatExactMoney(d.gross_amount, d.currency)} / ${formatExactMoney(d.tax_amount, d.currency)}`
-                          )
+                        ? `${formatExactMoney(d.gross_amount, d.currency)} / ${formatExactMoney(d.tax_amount, d.currency)}`
                         : '—'}
                     </td>
                     <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap ${pnlText(1)}`}>
                       {d.dividend_type === 'CASH'
-                        ? maskText(formatExactMoney(Math.floor(d.net_amount_twd + 1e-9), 'TWD', 0))
+                        ? formatExactMoney(Math.floor(d.net_amount_twd + 1e-9), 'TWD', 0)
                         : `+${formatExactNumber(d.stock_shares)} 股`}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500 max-w-xs truncate">

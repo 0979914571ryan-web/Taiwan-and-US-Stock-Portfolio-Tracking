@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_effective_user
@@ -474,13 +474,26 @@ def get_benchmark_comparison(
         provider=provider,
         effective_user=effective_user,
     )
+    normalized_symbol = symbol.strip().upper()
     if not history.points:
+        validation_end = today_taipei()
+        validation_start = validation_end - timedelta(days=365)
+        if not provider.get_benchmark_history(db, normalized_symbol, validation_start, validation_end):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"找不到此股票或查無可用基準資料：{normalized_symbol}",
+            )
         return compute_benchmark_comparison(history, {}, symbol, range.upper(), effective_include_dividends)
 
     start_d = history.points[0].date
     end_d = history.points[-1].date
-    bench_prices = dict(provider.get_benchmark_history(db, symbol, start_d, end_d))
-    sym_upper = symbol.strip().upper()
+    bench_prices = dict(provider.get_benchmark_history(db, normalized_symbol, start_d, end_d))
+    if not bench_prices:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"找不到此股票或查無可用基準資料：{normalized_symbol}",
+        )
+    sym_upper = normalized_symbol
     is_tw_bench = (sym_upper == "^TWII") or is_tw_symbol(sym_upper)
 
     # Convert USD-denominated benchmarks (^GSPC, ^SOX, ^IXIC, QQQ, VOO, SPY, etc.) into TWD

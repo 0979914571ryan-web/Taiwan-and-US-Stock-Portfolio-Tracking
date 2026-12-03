@@ -4,18 +4,44 @@ import { ArrowUpDown, ChevronRight, Lock, Search, Shield } from 'lucide-react'
 import { api } from '../api/client'
 import { LotBreakdownModal } from '../components/LotBreakdownModal'
 import { usePreferences } from '../context/PreferencesContext'
-import { formatMoney, formatNumber, formatPct } from '../utils/format'
+import type { HoldingItem } from '../types/api'
+import { formatMoney, formatNumber, formatPct, formatSignedMoney } from '../utils/format'
 
 type SortKey = 'mv_desc' | 'pnl_desc' | 'ret_desc' | 'day_desc'
 
+function getNativeUnrealizedPnl(holding: HoldingItem): number {
+  const costOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
+  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
+  const interestTwd =
+    holding.position_type === 'MARGIN' ? holding.accrued_interest_twd : 0
+  const sellCostsOrig =
+    ((holding.est_sell_fee_twd ?? 0) +
+      (holding.est_sell_tax_twd ?? 0) +
+      interestTwd) /
+    (holding.currency === 'USD' ? fxRate : 1)
+  return holding.market_value_orig - costOrig - sellCostsOrig
+}
+
+function getNativeUnrealizedReturn(holding: HoldingItem, pnl: number): number {
+  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
+  const costOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
+  const investedOrig =
+    costOrig -
+    (holding.position_type === 'MARGIN'
+      ? holding.margin_loan_twd / (holding.currency === 'USD' ? fxRate : 1)
+      : 0)
+  return investedOrig > 0 ? (pnl / investedOrig) * 100 : 0
+}
+
 export const HoldingsPage: React.FC = () => {
-  const { pnlText, pnlBadge, formatVal, maskText, displayCurrency, refetchIntervalMs } =
+  const { pnlText, pnlBadge, formatVal, displayCurrency, refetchIntervalMs } =
     usePreferences()
   const [marketFilter, setMarketFilter] = useState<string>('ALL')
   const [posFilter, setPosFilter] = useState<string>('ALL')
   const [sortBy, setSortBy] = useState<SortKey>('mv_desc')
   const [search, setSearch] = useState('')
   const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null)
+  const nativeCurrency = displayCurrency === 'NATIVE'
 
   const { data: summary, isLoading, error } = useQuery({
     queryKey: ['portfolio-summary'],
@@ -129,11 +155,13 @@ export const HoldingsPage: React.FC = () => {
                   <th className="px-4 py-3 text-left font-medium">部位與擔保狀態</th>
                   <th className="px-4 py-3 text-right font-medium">總股數 / 可用</th>
                   <th className="px-4 py-3 text-right font-medium" title="不含買進手續費">
-                    FIFO 均價 ({displayCurrency})
+                    FIFO 均價 ({nativeCurrency ? '原幣' : displayCurrency})
                   </th>
                   <th className="px-4 py-3 text-right font-medium">現價 (原幣)</th>
-                  <th className="px-4 py-3 text-right font-medium">即時市值 ({displayCurrency})</th>
-                  <th className="px-4 py-3 text-right font-medium">未實現損益</th>
+                  <th className="px-4 py-3 text-right font-medium">
+                    即時市值 ({nativeCurrency ? '原幣' : displayCurrency})
+                  </th>
+                  <th className="px-4 py-3 text-right font-medium">未實現損益（淨利潤）</th>
                   <th className="px-4 py-3 text-right font-medium">融資/質押利息</th>
                   <th className="px-4 py-3 text-right font-medium">權重</th>
                   <th className="px-3 py-3" />
@@ -144,7 +172,11 @@ export const HoldingsPage: React.FC = () => {
                   <tr
                     key={`${h.account_id}-${h.symbol}-${h.position_type}`}
                     onClick={() => setSelectedHoldingKey(`${h.account_id}-${h.symbol}-${h.position_type}`)}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition"
+                    className={`cursor-pointer transition border-l-4 ${
+                      h.market === 'US'
+                        ? 'border-l-indigo-500 bg-indigo-50/55 dark:bg-indigo-500/[0.06] hover:bg-indigo-50/80 dark:hover:bg-indigo-500/[0.1]'
+                        : 'border-l-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
                   >
                     <td className="px-4 py-3.5">
                       <div className="flex items-center gap-2">
@@ -153,8 +185,16 @@ export const HoldingsPage: React.FC = () => {
                           {h.name !== h.symbol ? h.name : ''}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {h.market === 'TW' ? '台股' : '美股'}
+                      <div className="mt-1">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            h.market === 'US'
+                              ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {h.market === 'TW' ? '台股 · TWD' : '美股 · USD'}
+                        </span>
                       </div>
                     </td>
                     <td className="px-4 py-3.5">
@@ -189,10 +229,14 @@ export const HoldingsPage: React.FC = () => {
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div>{formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}</div>
-                      {h.currency !== displayCurrency && (
+                      <div>
+                        {nativeCurrency
+                          ? formatMoney(h.avg_cost_orig, h.currency, 4, true)
+                          : formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
+                      </div>
+                      {!nativeCurrency && h.currency !== displayCurrency && (
                         <div className="text-[11px] text-slate-400">
-                          {maskText(formatMoney(h.avg_cost_orig, h.currency, 4, true))}
+                          {formatMoney(h.avg_cost_orig, h.currency, 4, true)}
                         </div>
                       )}
                     </td>
@@ -203,18 +247,45 @@ export const HoldingsPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right font-semibold">
-                      {formatVal(h.market_value_twd, summary?.usd_twd_rate)}
+                      {nativeCurrency
+                        ? formatMoney(h.market_value_orig, h.currency, 2)
+                        : formatVal(h.market_value_twd, summary?.usd_twd_rate)}
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div className={`font-semibold ${pnlText(h.unrealized_pnl_twd)}`}>
-                        {formatVal(h.unrealized_pnl_twd, summary?.usd_twd_rate, true)}
+                      <div
+                        className={`font-semibold ${pnlText(
+                          nativeCurrency ? getNativeUnrealizedPnl(h) : h.unrealized_pnl_twd
+                        )}`}
+                      >
+                        {nativeCurrency
+                          ? formatSignedMoney(getNativeUnrealizedPnl(h), h.currency)
+                          : formatVal(h.unrealized_pnl_twd, summary?.usd_twd_rate, true)}
                       </div>
-                      <div className={`text-[11px] ${pnlText(h.unrealized_return_pct)}`}>
-                        {formatPct(h.unrealized_return_pct)}
+                      <div
+                        className={`text-[11px] ${pnlText(
+                          nativeCurrency
+                            ? getNativeUnrealizedReturn(h, getNativeUnrealizedPnl(h))
+                            : h.unrealized_return_pct
+                        )}`}
+                      >
+                        {formatPct(
+                          nativeCurrency
+                            ? getNativeUnrealizedReturn(h, getNativeUnrealizedPnl(h))
+                            : h.unrealized_return_pct
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right text-amber-500">
-                      {h.accrued_interest_twd > 0 ? formatVal(h.accrued_interest_twd, summary?.usd_twd_rate) : '—'}
+                      {h.accrued_interest_twd > 0
+                        ? nativeCurrency
+                          ? formatMoney(
+                              h.accrued_interest_twd /
+                                (h.currency === 'USD' && h.fx_rate > 0 ? h.fx_rate : 1),
+                              h.currency,
+                              2
+                            )
+                          : formatVal(h.accrued_interest_twd, summary?.usd_twd_rate)
+                        : '—'}
                     </td>
                     <td className="px-4 py-3.5 text-right text-slate-500">{h.weight_pct.toFixed(1)}%</td>
                     <td className="px-3 py-3.5 text-slate-400">
@@ -232,7 +303,11 @@ export const HoldingsPage: React.FC = () => {
               <div
                 key={`${h.account_id}-${h.symbol}-${h.position_type}`}
                 onClick={() => setSelectedHoldingKey(`${h.account_id}-${h.symbol}-${h.position_type}`)}
-                className="card p-4 shadow-sm active:scale-[0.99] transition cursor-pointer"
+                className={`card p-4 shadow-sm active:scale-[0.99] transition cursor-pointer ${
+                  h.market === 'US'
+                    ? 'border-l-2 border-l-indigo-500 bg-indigo-50/55 dark:bg-indigo-500/[0.06]'
+                    : ''
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -251,12 +326,38 @@ export const HoldingsPage: React.FC = () => {
                         {h.position_type === 'MARGIN' ? '融資' : '現股'}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5">{h.market === 'TW' ? '台股' : '美股'}</div>
+                    <div className="mt-1">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          h.market === 'US'
+                            ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {h.market === 'TW' ? '台股 · TWD' : '美股 · USD'}
+                      </span>
+                    </div>
                   </div>
                   <div className="text-right tabular-nums">
-                    <div className="font-bold">{formatVal(h.market_value_twd, summary?.usd_twd_rate)}</div>
-                    <span className={`inline-block mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${pnlBadge(h.unrealized_pnl_twd)}`}>
-                      {formatVal(h.unrealized_pnl_twd, summary?.usd_twd_rate, true)} ({formatPct(h.unrealized_return_pct)})
+                    <div className="font-bold">
+                      {nativeCurrency
+                        ? formatMoney(h.market_value_orig, h.currency, 2)
+                        : formatVal(h.market_value_twd, summary?.usd_twd_rate)}
+                    </div>
+                    <div className="text-[11px] text-slate-400">未實現損益（淨利潤）</div>
+                    <span
+                      className={`inline-block mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${pnlBadge(
+                        nativeCurrency ? getNativeUnrealizedPnl(h) : h.unrealized_pnl_twd
+                      )}`}
+                    >
+                      {nativeCurrency
+                        ? formatSignedMoney(getNativeUnrealizedPnl(h), h.currency)
+                        : formatVal(h.unrealized_pnl_twd, summary?.usd_twd_rate, true)} (
+                      {formatPct(
+                        nativeCurrency
+                          ? getNativeUnrealizedReturn(h, getNativeUnrealizedPnl(h))
+                          : h.unrealized_return_pct
+                      )})
                     </span>
                   </div>
                 </div>
@@ -284,10 +385,14 @@ export const HoldingsPage: React.FC = () => {
                     <div className="font-medium">{formatNumber(h.quantity, 4)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-400 text-[11px]">現價 / 均價({displayCurrency})</div>
+                    <div className="text-slate-400 text-[11px]">
+                      現價 / 均價({nativeCurrency ? '原幣' : displayCurrency})
+                    </div>
                     <div className="font-medium">
                       {formatMoney(h.current_price, h.currency, 2)} /{' '}
-                      {formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
+                      {nativeCurrency
+                        ? formatMoney(h.avg_cost_orig, h.currency, 4, true)
+                        : formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
                     </div>
                   </div>
                   <div className="text-right">
@@ -295,7 +400,16 @@ export const HoldingsPage: React.FC = () => {
                     <div className="font-medium">
                       {h.weight_pct.toFixed(1)}%
                       {h.accrued_interest_twd > 0
-                        ? ` · ${formatVal(h.accrued_interest_twd, summary?.usd_twd_rate)}`
+                        ? ` · ${
+                            nativeCurrency
+                              ? formatMoney(
+                                  h.accrued_interest_twd /
+                                    (h.currency === 'USD' && h.fx_rate > 0 ? h.fx_rate : 1),
+                                  h.currency,
+                                  2
+                                )
+                              : formatVal(h.accrued_interest_twd, summary?.usd_twd_rate)
+                          }`
                         : ''}
                     </div>
                   </div>

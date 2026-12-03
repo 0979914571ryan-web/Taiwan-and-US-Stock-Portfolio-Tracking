@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Area,
@@ -66,7 +66,6 @@ export const BenchmarkPage: React.FC = () => {
   const { theme } = useTheme()
   const {
     displayCurrency,
-    privacyMode,
     pnlText,
     formatVal,
     convertVal,
@@ -94,7 +93,7 @@ export const BenchmarkPage: React.FC = () => {
     refetchInterval: refetchIntervalMs,
   })
 
-  const { data: rawData, isLoading, isFetching, error } = useQuery({
+  const { data: rawData, isLoading, error } = useQuery({
     queryKey: ['portfolio-benchmark', symbol, range],
     queryFn: () => api.getBenchmark(symbol, range, false),
     staleTime: 60 * 1000,
@@ -102,8 +101,12 @@ export const BenchmarkPage: React.FC = () => {
     refetchOnWindowFocus: true,
   })
 
-  const isChartLoading = isLoading || isFetching
-  const data = isChartLoading ? undefined : rawData
+  const isChartLoading = isLoading
+  const data = rawData
+  const benchmarkNotFound =
+    error instanceof Error &&
+    error.message.startsWith('找不到此股票') &&
+    customInput.trim().toUpperCase() === symbol
 
   const fx = summary?.usd_twd_rate ?? 32.0
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
@@ -128,11 +131,15 @@ export const BenchmarkPage: React.FC = () => {
     }
   }
 
-  const valueChartData = (data?.points || []).map((pt) => ({
-    date: pt.date,
-    portfolio_val: convertVal(pt.portfolio_value_twd, fx),
-    shadow_val: convertVal(pt.shadow_value_twd, fx),
-  }))
+  const valueChartData = useMemo(
+    () =>
+      (data?.points || []).map((pt) => ({
+        date: pt.date,
+        portfolio_val: convertVal(pt.portfolio_value_twd, fx),
+        shadow_val: convertVal(pt.shadow_value_twd, fx),
+      })),
+    [data, fx, convertVal]
+  )
 
   const betterMdd =
     data !== undefined && data.portfolio_max_drawdown_pct >= data.benchmark_max_drawdown_pct
@@ -197,6 +204,11 @@ export const BenchmarkPage: React.FC = () => {
             套用
           </button>
         </form>
+        {benchmarkNotFound && (
+          <p role="alert" className="basis-full text-xs text-red-500">
+            {error instanceof Error ? error.message : '找不到此股票，請確認代號後再試'}
+          </p>
+        )}
       </div>
 
       {/* 4 Core KPI Comparison Cards */}
@@ -265,7 +277,10 @@ export const BenchmarkPage: React.FC = () => {
           <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
             {[
               { key: 'return' as const, label: '累計報酬率 (%)' },
-              { key: 'value' as const, label: `資產價值 (${displayCurrency})` },
+              {
+                key: 'value' as const,
+                label: `資產價值 (${displayCurrency === 'USD' ? 'USD' : 'TWD'})`,
+              },
               { key: 'excess' as const, label: '超額報酬 (Alpha)' },
               { key: 'drawdown' as const, label: '歷史回撤' },
             ].map((m) => (
@@ -354,6 +369,7 @@ export const BenchmarkPage: React.FC = () => {
                     stroke={upColorHex}
                     strokeWidth={2.4}
                     dot={false}
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -362,6 +378,7 @@ export const BenchmarkPage: React.FC = () => {
                     strokeWidth={2}
                     strokeDasharray="5 3"
                     dot={false}
+                    isAnimationActive={false}
                   />
                 </LineChart>
               ) : chartMode === 'value' ? (
@@ -372,13 +389,11 @@ export const BenchmarkPage: React.FC = () => {
                     tick={{ fontSize: 11, fill: axisColor }}
                     width={68}
                     tickFormatter={(v) =>
-                      privacyMode
-                        ? '••••'
-                        : Math.abs(v) >= 1_000_000
-                          ? `${(v / 1_000_000).toFixed(1)}M`
-                          : Math.abs(v) >= 1000
-                            ? `${(v / 1000).toFixed(0)}K`
-                            : `${v}`
+                      Math.abs(v) >= 1_000_000
+                        ? `${(v / 1_000_000).toFixed(1)}M`
+                        : Math.abs(v) >= 1000
+                          ? `${(v / 1000).toFixed(0)}K`
+                          : `${v}`
                     }
                   />
                   <Tooltip
@@ -386,11 +401,9 @@ export const BenchmarkPage: React.FC = () => {
                     itemStyle={tooltipItemStyle}
                     labelStyle={tooltipLabelStyle}
                     formatter={(val: number, name: string) => [
-                      privacyMode
-                        ? '••••••'
-                        : displayCurrency === 'USD'
-                          ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
+                      displayCurrency === 'USD'
+                        ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
                       name === 'portfolio_val'
                         ? '真實投組總價值'
                         : `影子投組模擬價值 (${data.benchmark_name})`,
@@ -410,6 +423,7 @@ export const BenchmarkPage: React.FC = () => {
                     stroke={upColorHex}
                     strokeWidth={2.4}
                     dot={false}
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -418,6 +432,7 @@ export const BenchmarkPage: React.FC = () => {
                     strokeWidth={2}
                     strokeDasharray="5 3"
                     dot={false}
+                    isAnimationActive={false}
                   />
                 </LineChart>
               ) : chartMode === 'excess' ? (
@@ -452,6 +467,7 @@ export const BenchmarkPage: React.FC = () => {
                     strokeWidth={2.2}
                     fill="url(#alphaGrad)"
                     dot={false}
+                    isAnimationActive={false}
                   />
                 </AreaChart>
               ) : (
@@ -488,6 +504,7 @@ export const BenchmarkPage: React.FC = () => {
                     strokeWidth={2.2}
                     fill="url(#portDdGrad)"
                     dot={false}
+                    isAnimationActive={false}
                   />
                   <Line
                     type="monotone"
@@ -496,6 +513,7 @@ export const BenchmarkPage: React.FC = () => {
                     strokeWidth={1.8}
                     strokeDasharray="5 3"
                     dot={false}
+                    isAnimationActive={false}
                   />
                 </AreaChart>
               )}

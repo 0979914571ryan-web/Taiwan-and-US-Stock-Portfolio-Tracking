@@ -246,6 +246,22 @@ def test_full_api_workflow_auth_accounts_tx_import_and_portfolio(client: TestCli
     assert b"transactions" in r.content
 
 
+def test_unknown_benchmark_returns_not_found_when_portfolio_is_empty(client: TestClient, monkeypatch):
+    setup = client.post("/api/auth/setup", json={"username": "benchmark_lookup", "password": "password123"})
+    assert setup.status_code == 201
+    headers = {"Authorization": f"Bearer {setup.json()['access_token']}"}
+
+    def no_prices_for_unknown(self, db, benchmark_symbol, start_date, end_date):
+        return {} if benchmark_symbol == "NOTASTOCK" else {"2026-01-01": 100.0}
+
+    monkeypatch.setattr(MockMarketDataProvider, "get_benchmark_history", no_prices_for_unknown)
+
+    response = client.get("/api/portfolio/benchmark?symbol=NOTASTOCK&range=6M", headers=headers)
+
+    assert response.status_code == 404
+    assert response.json()["detail"].startswith("找不到此股票")
+
+
 def test_sample_csv_batch_import_end_to_end(client: TestClient):
     from pathlib import Path
 
@@ -602,11 +618,11 @@ def test_extended_user_settings_and_json_backup_restore(client: TestClient):
 
     assert client.get("/api/settings", headers=headers).json()["quote_refresh_seconds"] == 15
 
-    # Update all 5 extended user preferences and verify persistence
+    # Update extended user preferences and verify persistence
     r_set = client.put(
         "/api/settings",
         json={
-            "privacy_mode": True,
+            "display_currency": "NATIVE",
             "quote_refresh_seconds": 180,
             "default_history_range": "6M",
             "default_allocation_tab": "market",
@@ -616,7 +632,8 @@ def test_extended_user_settings_and_json_backup_restore(client: TestClient):
     )
     assert r_set.status_code == 200, r_set.text
     s = r_set.json()
-    assert s["privacy_mode"] is True
+    assert "privacy_mode" not in s
+    assert s["display_currency"] == "NATIVE"
     assert s["quote_refresh_seconds"] == 180
     assert s["default_history_range"] == "6M"
     assert s["default_allocation_tab"] == "market"

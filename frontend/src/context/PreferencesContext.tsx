@@ -20,7 +20,6 @@ export interface UserPreferences {
   displayCurrency: DisplayCurrency
   costBasisMethod: CostBasisMethod
   includeAccruedInterest: boolean
-  privacyMode: boolean
   quoteRefreshSeconds: number
   defaultHistoryRange: HistoryRange
   defaultAllocationTab: AllocationTab
@@ -34,10 +33,9 @@ const VALID_ALLOC_TABS: readonly AllocationTab[] = ['symbol', 'market', 'attribu
 
 const DEFAULT_PREFS: UserPreferences = {
   colorScheme: 'tw',
-  displayCurrency: 'TWD',
+  displayCurrency: 'NATIVE',
   costBasisMethod: 'FIFO',
   includeAccruedInterest: true,
-  privacyMode: false,
   quoteRefreshSeconds: 15,
   defaultHistoryRange: '6M',
   defaultAllocationTab: 'symbol',
@@ -66,10 +64,9 @@ function normalizePrefs(raw: Partial<UserPreferences>): UserPreferences {
 
   return {
     colorScheme: raw.colorScheme === 'us' ? 'us' : 'tw',
-    displayCurrency: raw.displayCurrency === 'USD' ? 'USD' : 'TWD',
+    displayCurrency: 'NATIVE',
     costBasisMethod: 'FIFO',
     includeAccruedInterest: raw.includeAccruedInterest !== false,
-    privacyMode: raw.privacyMode === true,
     quoteRefreshSeconds: refresh,
     defaultHistoryRange: range,
     defaultAllocationTab: alloc,
@@ -109,9 +106,7 @@ interface PreferencesContextValue extends UserPreferences {
     twdDecimals?: number,
     trimTrailingZeros?: boolean
   ) => string
-  maskText: (text: string) => string
   convertVal: (twdVal: number, usdTwdRate?: number) => number
-  togglePrivacyMode: () => Promise<void>
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>
 }
 
@@ -125,9 +120,7 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   pnlBadge: (val) => pnlBadgeClass(val, 'tw'),
   formatVal: (twdVal, rate = 32, showSign = false, twdDecimals = 0, trimTrailingZeros = false) =>
     formatDisplayCurrency(twdVal, 'TWD', rate, showSign, twdDecimals, trimTrailingZeros),
-  maskText: (text) => text,
   convertVal: (twdVal) => twdVal,
-  togglePrivacyMode: async () => {},
   updatePreferences: async () => {},
 })
 
@@ -147,10 +140,9 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         if (!active) return
         const next = normalizePrefs({
           colorScheme: s.color_scheme === 'us' ? 'us' : 'tw',
-          displayCurrency: s.display_currency === 'USD' ? 'USD' : 'TWD',
+          displayCurrency: 'NATIVE',
           costBasisMethod: 'FIFO',
           includeAccruedInterest: s.include_accrued_interest !== false,
-          privacyMode: Boolean(s.privacy_mode),
           quoteRefreshSeconds: s.quote_refresh_seconds,
           defaultHistoryRange: s.default_history_range,
           defaultAllocationTab: s.default_allocation_tab,
@@ -183,7 +175,6 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
           display_currency: next.displayCurrency,
           cost_basis_method: next.costBasisMethod,
           include_accrued_interest: next.includeAccruedInterest,
-          privacy_mode: next.privacyMode,
           quote_refresh_seconds: next.quoteRefreshSeconds,
           default_history_range: next.defaultHistoryRange,
           default_allocation_tab: next.defaultAllocationTab,
@@ -201,11 +192,6 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [prefs, queryClient]
   )
 
-  const togglePrivacyMode = useCallback(
-    () => updatePreferences({ privacyMode: !prefs.privacyMode }),
-    [prefs.privacyMode, updatePreferences]
-  )
-
   const upColorHex = prefs.colorScheme === 'tw' ? '#EF4444' : '#10B981'
   const downColorHex = prefs.colorScheme === 'tw' ? '#10B981' : '#EF4444'
   const refetchIntervalMs: number | false =
@@ -221,23 +207,16 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
   )
 
   const formatVal = useCallback(
-    (twdVal: number, usdTwdRate = 32.0, showSign = false, twdDecimals = 0, trimTrailingZeros = false) => {
-      if (prefs.privacyMode) return '••••••'
-      return formatDisplayCurrency(
+    (twdVal: number, usdTwdRate = 32.0, showSign = false, twdDecimals = 0, trimTrailingZeros = false) =>
+      formatDisplayCurrency(
         twdVal,
         prefs.displayCurrency,
         usdTwdRate,
         showSign,
         twdDecimals,
         trimTrailingZeros
-      )
-    },
-    [prefs.displayCurrency, prefs.privacyMode]
-  )
-
-  const maskText = useCallback(
-    (text: string) => (prefs.privacyMode ? '••••••' : text),
-    [prefs.privacyMode]
+      ),
+    [prefs.displayCurrency]
   )
 
   const convertVal = useCallback(
@@ -262,9 +241,7 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
         pnlText,
         pnlBadge,
         formatVal,
-        maskText,
         convertVal,
-        togglePrivacyMode,
         updatePreferences,
       }}
     >

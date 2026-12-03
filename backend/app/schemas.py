@@ -695,10 +695,9 @@ class AppSettingsResponse(BaseModel):
     default_otc_haircut: float = 0.60
     theme: str = "dark"
     color_scheme: Literal["tw", "us"] = "tw"
-    display_currency: Literal["TWD", "USD"] = "TWD"
+    display_currency: Literal["TWD", "USD", "NATIVE"] = "TWD"
     cost_basis_method: Literal["FIFO", "AVG"] = "FIFO"
     include_accrued_interest: bool = True
-    privacy_mode: bool = False
     quote_refresh_seconds: int = 15
     default_history_range: Literal["1M", "3M", "6M", "YTD", "1Y", "ALL"] = "6M"
     default_allocation_tab: Literal["symbol", "market", "attribute"] = "symbol"
@@ -718,10 +717,9 @@ class AppSettingsUpdate(BaseModel):
     default_otc_haircut: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     theme: Optional[Literal["dark", "light"]] = None
     color_scheme: Optional[Literal["tw", "us"]] = None
-    display_currency: Optional[Literal["TWD", "USD"]] = None
+    display_currency: Optional[Literal["TWD", "USD", "NATIVE"]] = None
     cost_basis_method: Optional[Literal["FIFO", "AVG"]] = None
     include_accrued_interest: Optional[bool] = None
-    privacy_mode: Optional[bool] = None
     quote_refresh_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
     default_history_range: Optional[Literal["1M", "3M", "6M", "YTD", "1Y", "ALL"]] = None
     default_allocation_tab: Optional[Literal["symbol", "market", "attribute"]] = None

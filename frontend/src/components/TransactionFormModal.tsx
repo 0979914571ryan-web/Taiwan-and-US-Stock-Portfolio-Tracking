@@ -112,7 +112,12 @@ function parseStockQuery(raw: string): {
   }
 
   const cleanSym = symbol.replace(/\.TWO?$/i, '')
-  const isTw = /^\d{4,6}[A-Za-z]?$/.test(cleanSym) || /\.TWO?$/i.test(symbol)
+  const firstChar = trimmed[0]
+  const isTw =
+    /^[0-9\u3105-\u312f\u3400-\u9fff\uf900-\ufaff]/.test(firstChar) ||
+    (/^[A-Za-z]/.test(firstChar)
+      ? false
+      : /^\d{4,6}[A-Za-z]?$/.test(cleanSym) || /\.TWO?$/i.test(symbol))
   const market: 'TW' | 'US' = isTw ? 'TW' : 'US'
   const currency: 'TWD' | 'USD' = market === 'US' ? 'USD' : 'TWD'
   const isEtf = isTw
@@ -257,13 +262,25 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
     return merged
   }, [recentStocks])
 
+  const normalizedStockSymbol = parsedStock.symbol.toUpperCase().replace(/\.TWO?$/, '')
+  const hasStockMatch = allSuggestions.some(
+    (s) =>
+      s.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol ||
+      s.name.trim().toLowerCase() === parsedStock.name.trim().toLowerCase()
+  )
+
   const filteredSuggestions = useMemo(() => {
     const q = stockInput.trim().toLowerCase()
     if (!q) return allSuggestions.slice(0, 6)
     return allSuggestions
-      .filter((s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q))
+      .filter(
+        (s) =>
+          s.symbol.toLowerCase().includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol
+      )
       .slice(0, 6)
-  }, [stockInput, allSuggestions])
+  }, [stockInput, allSuggestions, normalizedStockSymbol])
 
   // Close modal with Escape key
   useEffect(() => {
@@ -402,6 +419,10 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
     setError(null)
     if (!parsedStock.symbol) {
       setError('請輸入股票代號或名稱（例如：2330 台積電 或 NVDA）')
+      return
+    }
+    if (!hasStockMatch) {
+      setError('找不到此股票，請選擇建議清單中的股票代號或名稱')
       return
     }
     if (isMergerSwap && (!parsedTargetStock.symbol || parsedTargetStock.symbol === parsedStock.symbol)) {
@@ -570,12 +591,13 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                 setStockInput(e.target.value)
                 setMarketOverride('AUTO')
                 setIsEtfOverride(null)
+                setShowSuggestions(true)
               }}
               placeholder="輸入代號與名稱，如：2330 台積電 或 NVDA"
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm focus:border-blue-500 focus:outline-none"
               required
             />
-            {showSuggestions && filteredSuggestions.length > 0 && (
+            {showSuggestions && (filteredSuggestions.length > 0 || stockInput.trim()) && (
               <div className="absolute z-20 mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
                 {filteredSuggestions.map((s) => (
                   <button
@@ -599,8 +621,22 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                       {s.market} {s.is_etf ? '· ETF' : ''}
                     </span>
                   </button>
-                ))}
+                  ))}
+                {stockInput.trim() && !hasStockMatch && (
+                  <div className="px-3.5 py-2 text-xs text-slate-500 dark:text-slate-400">
+                    {filteredSuggestions.length > 0
+                      ? '請從建議清單選擇股票以完成輸入'
+                      : '找不到此股票，請確認股票代號或名稱'}
+                  </div>
+                )}
               </div>
+            )}
+            {stockInput.trim() && !hasStockMatch && !showSuggestions && (
+              <p className="mt-1 text-xs text-red-500">
+                {filteredSuggestions.length > 0
+                  ? '請從建議清單選擇股票以完成輸入'
+                  : '找不到此股票，請確認股票代號或名稱'}
+              </p>
             )}
           </div>
 
@@ -1066,7 +1102,7 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (Boolean(stockInput.trim()) && !hasStockMatch)}
               className="rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2 text-sm font-semibold text-white shadow-sm disabled:opacity-50"
             >
               {submitting ? '儲存中...' : initialTx ? '儲存修改' : '確認新增'}

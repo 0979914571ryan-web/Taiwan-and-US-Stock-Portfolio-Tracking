@@ -1,5 +1,5 @@
 export type ColorScheme = 'tw' | 'us'
-export type DisplayCurrency = 'TWD' | 'USD'
+export type DisplayCurrency = 'TWD' | 'USD' | 'NATIVE'
 
 export function formatTWD(val: number, showSign = false): string {
   const sign = showSign && val > 0 ? '+' : ''
@@ -46,6 +46,20 @@ export function formatMoney(
     minimumFractionDigits: trimTrailingZeros ? 0 : d,
     maximumFractionDigits: d,
   })}`
+}
+
+export function formatSignedMoney(val: number, currency: string, decimals?: number): string {
+  const sign = val > 0 ? '+' : val < 0 ? '-' : ''
+  return `${sign}${formatMoney(
+    Math.abs(val),
+    currency,
+    decimals ?? (currency === 'USD' ? 2 : 0)
+  )}`
+}
+
+export function convertTwdToCurrency(twdVal: number, currency: string, fxRate: number): number {
+  if (currency !== 'USD') return twdVal
+  return twdVal / (fxRate > 0 ? fxRate : 32.0)
 }
 
 export function formatNumber(val: number, maxDecimals = 2): string {

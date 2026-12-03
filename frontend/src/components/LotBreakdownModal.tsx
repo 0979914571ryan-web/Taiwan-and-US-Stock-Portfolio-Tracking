@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import type { HoldingItem } from '../types/api'
 import { usePreferences } from '../context/PreferencesContext'
 import { ModalPortal } from './ModalPortal'
-import { formatMoney, formatNumber, formatPct } from '../utils/format'
+import { formatMoney, formatNumber, formatPct, formatSignedMoney } from '../utils/format'
 
 interface LotBreakdownModalProps {
   holding: HoldingItem | null
@@ -24,6 +24,7 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   onClose,
 }) => {
   const { pnlText, formatVal, displayCurrency } = usePreferences()
+  const nativeCurrency = displayCurrency === 'NATIVE'
 
   useEffect(() => {
     if (!holding) return
@@ -35,6 +36,36 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   }, [holding, onClose])
 
   if (!holding) return null
+  const totalCostOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
+  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
+  const nativeInterest =
+    holding.accrued_interest_twd /
+    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
+  const nativeSellFee =
+    (holding.est_sell_fee_twd ?? 0) /
+    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
+  const nativeSellTax =
+    (holding.est_sell_tax_twd ?? 0) /
+    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
+  const nativeUnrealizedPnl =
+    holding.market_value_orig -
+    totalCostOrig -
+    nativeSellFee -
+    nativeSellTax -
+    (holding.position_type === 'MARGIN' ? nativeInterest : 0)
+  const nativeInvested =
+    totalCostOrig -
+    (holding.position_type === 'MARGIN'
+      ? holding.margin_loan_twd /
+        (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
+      : 0)
+  const nativeReturnPct =
+    nativeInvested > 0 ? (nativeUnrealizedPnl / nativeInvested) * 100 : 0
+  const displayCurrencyLabel = nativeCurrency ? holding.currency : displayCurrency
+  const formatHoldingValue = (twdValue: number, nativeValue: number) =>
+    nativeCurrency
+      ? formatMoney(nativeValue, holding.currency, 2)
+      : formatVal(twdValue, usdTwdRate)
 
   return (
     <ModalPortal>
@@ -66,7 +97,9 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
               <span>可用：{formatNumber(holding.available_qty, 4)}</span>
               <span>
                 FIFO 均價（不含手續費）：
-                {formatVal(holding.avg_cost_twd, usdTwdRate, false, 4, true)}
+                {nativeCurrency
+                  ? formatMoney(holding.avg_cost_orig, holding.currency, 4, true)
+                  : formatVal(holding.avg_cost_twd, usdTwdRate, false, 4, true)}
               </span>
               {holding.collateral_locked_qty > 0 && (
                 <span className="text-indigo-500 font-medium">
@@ -90,46 +123,98 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                FIFO 剩餘成本 ({displayCurrency})
+                FIFO 剩餘成本 ({displayCurrencyLabel})
               </div>
               <div className="mt-1 text-base font-bold tabular-nums">
-                {formatVal(holding.total_cost_twd, usdTwdRate)}
-              </div>
-            </div>
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
-              <div className="text-xs text-slate-500 dark:text-slate-400">即時市值 ({displayCurrency})</div>
-              <div className="mt-1 text-base font-bold tabular-nums">
-                {formatVal(holding.market_value_twd, usdTwdRate)}
+                {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
               </div>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                {holding.position_type === 'MARGIN'
-                  ? '未實現損益（已扣稅費與資息）'
-                  : '未實現損益（已扣稅費）'}
+                即時市值 ({displayCurrencyLabel})
               </div>
-              <div className={`mt-1 text-base font-bold tabular-nums ${pnlText(holding.unrealized_pnl_twd)}`}>
-                {formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)} ({formatPct(holding.unrealized_return_pct)})
+              <div className="mt-1 text-base font-bold tabular-nums">
+                {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
               </div>
-              {((holding.est_sell_fee_twd ?? 0) > 0 ||
-                (holding.est_sell_tax_twd ?? 0) > 0 ||
-                (holding.position_type === 'MARGIN' && holding.accrued_interest_twd > 0)) && (
-                <div className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                  預估賣出費 {formatVal(holding.est_sell_fee_twd ?? 0, usdTwdRate)} · 稅{' '}
-                  {formatVal(holding.est_sell_tax_twd ?? 0, usdTwdRate)}
-                  {holding.position_type === 'MARGIN' && holding.accrued_interest_twd > 0
-                    ? ` · 資息 ${formatVal(holding.accrued_interest_twd, usdTwdRate)}`
-                    : ''}
-                </div>
-              )}
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                未實現損益（淨利潤）
+              </div>
+              <div
+                className={`mt-1 text-base font-bold tabular-nums ${pnlText(
+                  nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
+                )}`}
+              >
+                {nativeCurrency
+                  ? `${formatSignedMoney(nativeUnrealizedPnl, holding.currency)} (${formatPct(nativeReturnPct)})`
+                  : `${formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)} (${formatPct(holding.unrealized_return_pct)})`}
+              </div>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">累計未實現利息</div>
               <div className="mt-1 text-base font-bold tabular-nums text-amber-500">
-                {formatVal(holding.accrued_interest_twd, usdTwdRate)}
+                {nativeCurrency
+                  ? formatMoney(nativeInterest, holding.currency, 2)
+                  : formatVal(holding.accrued_interest_twd, usdTwdRate)}
               </div>
             </div>
           </div>
+
+          <section className="rounded-xl border border-blue-500/20 bg-blue-500/[0.04] p-4">
+            <h3 className="text-sm font-semibold">未實現損益（淨利潤）</h3>
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">即時市值</div>
+                <div className="font-medium">
+                  {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">FIFO 剩餘成本（含買進手續費）</div>
+                <div className="font-medium">
+                  − {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">預估賣出手續費</div>
+                <div className="font-medium">
+                  − {formatHoldingValue(holding.est_sell_fee_twd ?? 0, nativeSellFee)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">預估賣出證交稅</div>
+                <div className="font-medium">
+                  − {formatHoldingValue(holding.est_sell_tax_twd ?? 0, nativeSellTax)}
+                </div>
+              </div>
+              {holding.position_type === 'MARGIN' && (
+                <div>
+                  <div className="text-slate-500 dark:text-slate-400">累計融資利息</div>
+                  <div className="font-medium">
+                    − {formatHoldingValue(holding.accrued_interest_twd, nativeInterest)}
+                  </div>
+                </div>
+              )}
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">未實現損益（淨利潤）</div>
+                <div
+                  className={`font-semibold ${pnlText(
+                    nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
+                  )}`}
+                >
+                  = {nativeCurrency
+                    ? formatSignedMoney(nativeUnrealizedPnl, holding.currency)
+                    : formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)}
+                </div>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+              {nativeCurrency
+                ? '美股賣出費用與融資利息依目前匯率換算；淨利潤按原幣估算，尚未實際賣出。'
+                : '美股市值與成本已按匯率換算為台幣；這是依目前報價估算的淨利潤，尚未實際賣出。'}
+            </p>
+          </section>
 
           {/* Lots Table */}
           <div>
@@ -144,8 +229,10 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
                     <th className="px-3 py-2.5 text-left">來源</th>
                     <th className="px-3 py-2.5 text-right">剩餘/原始股數</th>
                     <th className="px-3 py-2.5 text-right">成交單價</th>
-                    <th className="px-3 py-2.5 text-right">成交匯率</th>
-                    <th className="px-3 py-2.5 text-right">剩餘成本 ({displayCurrency})</th>
+                    {holding.market === 'US' && <th className="px-3 py-2.5 text-right">成交匯率</th>}
+                    <th className="px-3 py-2.5 text-right">
+                      剩餘成本 ({displayCurrencyLabel})
+                    </th>
                     {holding.position_type === 'MARGIN' && (
                       <>
                         <th className="px-3 py-2.5 text-right">融資借款</th>
@@ -164,20 +251,38 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
                         {formatNumber(lot.remaining_qty, 4)} / {formatNumber(lot.initial_qty, 4)}
                       </td>
                       <td className="px-3 py-2.5 text-right">{formatMoney(lot.unit_price_orig, lot.currency, 2)}</td>
-                      <td className="px-3 py-2.5 text-right">{lot.fx_rate.toFixed(2)}</td>
+                      {holding.market === 'US' && (
+                        <td className="px-3 py-2.5 text-right">{lot.fx_rate.toFixed(2)}</td>
+                      )}
                     <td className="px-3 py-2.5 text-right font-medium">
-                      {formatVal(lot.remaining_cost_twd, usdTwdRate)}
+                      {nativeCurrency
+                        ? formatMoney(lot.remaining_cost_orig, lot.currency, 2)
+                        : formatVal(lot.remaining_cost_twd, usdTwdRate)}
                     </td>
                     {holding.position_type === 'MARGIN' && (
                       <>
                         <td className="px-3 py-2.5 text-right">
-                          {formatVal(lot.remaining_loan_twd, usdTwdRate)}
+                          {nativeCurrency
+                            ? formatMoney(
+                                lot.remaining_loan_twd /
+                                  (holding.currency === 'USD' ? fxRate : 1),
+                                holding.currency,
+                                2
+                              )
+                            : formatVal(lot.remaining_loan_twd, usdTwdRate)}
                         </td>
                         <td className="px-3 py-2.5 text-right">
                           {(lot.interest_rate * 100).toFixed(2)}% / {lot.holding_days}天
                         </td>
                         <td className="px-3 py-2.5 text-right text-amber-500">
-                          {formatVal(lot.accrued_interest_twd, usdTwdRate)}
+                          {nativeCurrency
+                            ? formatMoney(
+                                lot.accrued_interest_twd /
+                                  (holding.currency === 'USD' ? fxRate : 1),
+                                holding.currency,
+                                2
+                              )
+                            : formatVal(lot.accrued_interest_twd, usdTwdRate)}
                         </td>
                       </>
                     )}

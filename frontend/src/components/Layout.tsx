@@ -7,7 +7,6 @@ import {
   Check,
   Clock,
   Eye,
-  EyeOff,
   Gauge,
   LayoutDashboard,
   ListOrdered,
@@ -43,7 +42,7 @@ const ADMIN_NAV_ITEM = { to: '/admin', label: '管理員後台', short: '管理'
 export const Layout: React.FC = () => {
   const { theme, toggleTheme } = useTheme()
   const { status, actingUser, switchToUser, logout } = useAuth()
-  const { privacyMode, togglePrivacyMode, refetchIntervalMs } = usePreferences()
+  const { refetchIntervalMs } = usePreferences()
   const { requestLeave } = useUnsavedGuard()
   const navigate = useNavigate()
   const location = useLocation()
@@ -291,19 +290,6 @@ export const Layout: React.FC = () => {
               <span className="sm:hidden">
                 {refreshMutation.isPending ? '中' : justRefreshed ? '已更新' : '刷新'}
               </span>
-            </button>
-
-            <button
-              onClick={() => togglePrivacyMode()}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
-                privacyMode
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-500'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-              }`}
-              title={privacyMode ? '關閉隱私遮蔽模式（顯示金額）' : '開啟隱私遮蔽模式（隱藏金額）'}
-              aria-label={privacyMode ? '關閉隱私遮蔽模式' : '開啟隱私遮蔽模式'}
-            >
-              {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
 
             <button

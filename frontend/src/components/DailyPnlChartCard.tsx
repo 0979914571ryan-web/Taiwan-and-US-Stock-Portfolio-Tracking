@@ -53,7 +53,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
   const { theme } = useTheme()
   const {
     displayCurrency,
-    privacyMode,
     refetchIntervalMs,
     pnlText,
     formatVal,
@@ -70,7 +69,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     isMetric
   )
 
-  const { data: history, isLoading, isFetching, error } = useQuery({
+  const { data: history, isLoading, error } = useQuery({
     queryKey: ['portfolio-history', range],
     queryFn: () => api.getHistory(range),
     staleTime: 60 * 1000,
@@ -78,7 +77,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     refetchOnWindowFocus: true,
   })
 
-  const isChartLoading = isLoading || isFetching
+  const isChartLoading = isLoading
 
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
@@ -234,7 +233,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
                   if (metric === 'pct') {
                     return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`
                   }
-                  if (privacyMode) return '••••'
                   const sign = v > 0 ? '+' : v < 0 ? '-' : ''
                   const abs = Math.abs(v)
                   if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`
@@ -287,7 +285,12 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
                   )
                 }}
               />
-              <Bar dataKey="metricValue" maxBarSize={28} radius={[3, 3, 3, 3]}>
+              <Bar
+                dataKey="metricValue"
+                maxBarSize={28}
+                radius={[3, 3, 3, 3]}
+                isAnimationActive={false}
+              >
                 {chartData.map((entry) => (
                   <Cell
                     key={entry.date}

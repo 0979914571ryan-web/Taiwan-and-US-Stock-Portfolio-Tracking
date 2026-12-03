@@ -492,10 +492,9 @@ export interface AppSettings {
   default_otc_haircut: number
   theme: 'dark' | 'light'
   color_scheme: 'tw' | 'us'
-  display_currency: 'TWD' | 'USD'
+  display_currency: 'TWD' | 'USD' | 'NATIVE'
   cost_basis_method: 'FIFO' | 'AVG'
   include_accrued_interest: boolean
-  privacy_mode: boolean
   quote_refresh_seconds: number
   default_history_range: '1M' | '3M' | '6M' | 'YTD' | '1Y' | 'ALL'
   default_allocation_tab: 'symbol' | 'market' | 'attribute'

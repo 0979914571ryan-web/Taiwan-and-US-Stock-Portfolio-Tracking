@@ -7,12 +7,9 @@ import {
   CheckCircle2,
   Database,
   Download,
-  Eye,
-  EyeOff,
   FileJson,
   FileSpreadsheet,
   KeyRound,
-  Moon,
   Palette,
   Plus,
   RefreshCw,
@@ -21,7 +18,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   Trash2,
   Upload,
   UserCircle2,
@@ -29,7 +25,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import { useAuth } from '../context/AuthContext'
-import { useTheme } from '../context/ThemeContext'
+import { type ThemeStyle, useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useUnsavedGuard } from '../context/UnsavedGuardContext'
 import { useOnboarding } from '../context/OnboardingContext'
@@ -44,6 +40,80 @@ const TABS: { key: SettingsTab; label: string; icon: React.ComponentType<{ class
   { key: 'accounting', label: '券商與手續費', icon: Calculator },
   { key: 'backup', label: '資料備份與還原', icon: Database },
   { key: 'account', label: '帳號與安全', icon: ShieldCheck },
+]
+
+const APPEARANCE_STYLES: {
+  value: ThemeStyle
+  label: string
+  description: string
+  page: string
+  surface: string
+  accent: string
+}[] = [
+  {
+    value: 'dark',
+    label: '深色金融',
+    description: '經典深藍介面',
+    page: '#0B1120',
+    surface: '#131C31',
+    accent: '#2563EB',
+  },
+  {
+    value: 'midnight',
+    label: '午夜純黑',
+    description: '深黑低亮度',
+    page: '#050608',
+    surface: '#0C0E12',
+    accent: '#3B82F6',
+  },
+  {
+    value: 'cyberpunk',
+    label: 'Cyberpunk',
+    description: '霓虹紫紅與電光青',
+    page: '#080616',
+    surface: '#100D27',
+    accent: '#22D3EE',
+  },
+  {
+    value: 'light',
+    label: '簡潔淺色',
+    description: '清爽明亮',
+    page: '#F8FAFC',
+    surface: '#FFFFFF',
+    accent: '#2563EB',
+  },
+  {
+    value: 'sky',
+    label: '天空藍',
+    description: '清新明亮藍調',
+    page: '#EEF6FF',
+    surface: '#FFFFFF',
+    accent: '#2563EB',
+  },
+  {
+    value: 'fashion',
+    label: '時尚設計',
+    description: '俐落霧紫與精品紫調',
+    page: '#F4F1F8',
+    surface: '#FFFCFF',
+    accent: '#7C3AED',
+  },
+  {
+    value: 'rose',
+    label: '玫瑰粉',
+    description: '柔霧溫暖粉色',
+    page: '#FFF1F4',
+    surface: '#FFFAFB',
+    accent: '#DB2777',
+  },
+  {
+    value: 'sand',
+    label: '暖沙淺色',
+    description: '溫暖低對比',
+    page: '#F5F0E6',
+    surface: '#FFFDF8',
+    accent: '#D97706',
+  },
 ]
 
 interface BrokerPreset {
@@ -567,11 +637,9 @@ const BROKER_PRESETS: BrokerPreset[] = [
 
 export const SettingsPage: React.FC = () => {
   const { status, actingUser } = useAuth()
-  const { theme, setTheme } = useTheme()
+  const { themeStyle, setTheme } = useTheme()
   const {
     colorScheme,
-    displayCurrency,
-    privacyMode,
     saving: prefSaving,
     updatePreferences,
   } = usePreferences()
@@ -955,10 +1023,18 @@ export const SettingsPage: React.FC = () => {
     }
   }
 
-  const handleThemeSwitch = (nextTheme: 'dark' | 'light') => {
+  const handleThemeSwitch = (nextTheme: ThemeStyle) => {
     setTheme(nextTheme)
+    const storedTheme =
+      nextTheme === 'light' ||
+      nextTheme === 'sand' ||
+      nextTheme === 'rose' ||
+      nextTheme === 'sky' ||
+      nextTheme === 'fashion'
+        ? 'light'
+        : 'dark'
     api
-      .updateSettings({ theme: nextTheme })
+      .updateSettings({ theme: storedTheme })
       .catch(() => {
         // Theme is already persisted locally
       })
@@ -1077,93 +1153,10 @@ export const SettingsPage: React.FC = () => {
       {/* ==================== TAB 1: DISPLAY & PREFERENCES ==================== */}
       {activeTab === 'display' && (
         <div className="space-y-5">
-          {/* Theme & Privacy Mode */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="card p-4 sm:p-5 space-y-4">
-              <div>
-                <h2 className="text-base font-bold flex items-center gap-2">
-                  <Palette className="h-4 w-4 text-indigo-500" />
-                  外觀主題
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  切換深色或淺色介面風格，偏好會自動同步儲存。
-                </p>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleThemeSwitch('dark')}
-                  className={`flex items-center justify-center gap-2.5 rounded-xl border p-3.5 text-xs font-semibold transition ${
-                    theme === 'dark'
-                      ? 'border-blue-500 bg-blue-500/15 text-blue-500 dark:text-blue-400 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <Moon className="h-4 w-4" />
-                  <span>深色金融模式</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleThemeSwitch('light')}
-                  className={`flex items-center justify-center gap-2.5 rounded-xl border p-3.5 text-xs font-semibold transition ${
-                    theme === 'light'
-                      ? 'border-blue-500 bg-blue-500/15 text-blue-600 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <Sun className="h-4 w-4" />
-                  <span>簡潔淺色模式</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="card p-4 sm:p-5 flex flex-col justify-between gap-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    {privacyMode ? (
-                      <EyeOff className="h-4 w-4 text-amber-500" />
-                    ) : (
-                      <Eye className="h-4 w-4 text-blue-500" />
-                    )}
-                    隱私遮蔽模式
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    在公開場合或截圖分享時，將所有資產市值、淨資產、負債、損益與股利金額遮蔽為{' '}
-                    <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800">••••••</code>
-                    ，僅保留報酬率、權重與維持率百分比。頂部工具列也可隨時一鍵切換。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={privacyMode}
-                  aria-label="切換隱私遮蔽模式"
-                  onClick={() => updatePreferences({ privacyMode: !privacyMode })}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition mt-0.5 ${
-                    privacyMode ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                      privacyMode ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 px-3.5 py-2 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between">
-                <span>目前狀態</span>
-                <span className={`font-semibold ${privacyMode ? 'text-amber-500' : 'text-emerald-500'}`}>
-                  {privacyMode ? '已開啟（金額遮蔽中）' : '已關閉（正常顯示金額）'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Color Scheme & Display Currency */}
+          {/* Color Scheme */}
           <div className="card p-4 sm:p-5 space-y-4">
-            <h2 className="text-base font-bold">漲跌配色與顯示幣別</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <h2 className="text-base font-bold">漲跌配色</h2>
+            <div className="grid grid-cols-1 gap-4">
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-4 space-y-2.5">
                 <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   漲跌配色口徑
@@ -1206,41 +1199,58 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-4 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  全資產統整幣別（含匯差口徑）
-                </div>
-                <div className="grid grid-cols-2 gap-2">
+            </div>
+          </div>
+
+          <div className="card p-4 sm:p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <Palette className="h-4 w-4 text-indigo-500" />
+                外觀主題與風格
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                選擇喜歡的介面配色，設定會自動儲存。
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-4 gap-3">
+              {APPEARANCE_STYLES.map((style) => {
+                const active = themeStyle === style.value
+                return (
                   <button
+                    key={style.value}
                     type="button"
-                    onClick={() => updatePreferences({ displayCurrency: 'TWD' })}
-                    className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                      displayCurrency === 'TWD'
+                    aria-pressed={active}
+                    onClick={() => handleThemeSwitch(style.value)}
+                    className={`rounded-xl border p-2.5 text-left transition ${
+                      active
                         ? 'border-blue-500 bg-blue-500/10 shadow-sm'
-                        : 'border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800/60'
+                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60'
                     }`}
                   >
-                    <div className="text-xs font-semibold">新台幣 (TWD)</div>
-                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      美股依即時匯率換算台幣
+                    <div
+                      className="flex h-12 items-end gap-1 rounded-lg p-1.5"
+                      style={{ backgroundColor: style.page }}
+                    >
+                      <span
+                        className="h-6 flex-1 rounded"
+                        style={{ backgroundColor: style.surface }}
+                      />
+                      <span
+                        className="h-8 w-2 rounded-full"
+                        style={{ backgroundColor: style.accent }}
+                      />
+                      <span
+                        className="h-4 w-2 rounded-full opacity-70"
+                        style={{ backgroundColor: style.accent }}
+                      />
+                    </div>
+                    <div className="mt-2 text-xs font-semibold">{style.label}</div>
+                    <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                      {style.description}
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => updatePreferences({ displayCurrency: 'USD' })}
-                    className={`rounded-xl border px-3 py-2.5 text-left transition ${
-                      displayCurrency === 'USD'
-                        ? 'border-blue-500 bg-blue-500/10 shadow-sm'
-                        : 'border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">美元 (USD)</div>
-                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                      全資產依即時匯率換算美元
-                    </div>
-                  </button>
-                </div>
-              </div>
+                )
+              })}
             </div>
           </div>
         </div>

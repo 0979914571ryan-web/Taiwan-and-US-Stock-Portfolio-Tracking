@@ -50,7 +50,6 @@ DEFAULT_SETTINGS = {
     "display_currency": "TWD",
     "cost_basis_method": "FIFO",
     "include_accrued_interest": "true",
-    "privacy_mode": "false",
     "quote_refresh_seconds": "15",
     "default_history_range": "6M",
     "default_allocation_tab": "symbol",
@@ -70,7 +69,6 @@ USER_SCOPED_SETTING_KEYS = {
     "display_currency",
     "cost_basis_method",
     "include_accrued_interest",
-    "privacy_mode",
     "quote_refresh_seconds",
     "default_history_range",
     "default_allocation_tab",
@@ -169,14 +167,12 @@ def get_user_preferences(db: Session, user_id: int) -> Dict[str, object]:
     if color_scheme not in ("tw", "us"):
         color_scheme = "tw"
     display_currency = data.get("display_currency", "TWD").upper()
-    if display_currency not in ("TWD", "USD"):
+    if display_currency not in ("TWD", "USD", "NATIVE"):
         display_currency = "TWD"
     # Cost basis is strictly FIFO across the system (not user-configurable)
     cost_basis_method = "FIFO"
     inc_int_raw = str(data.get("include_accrued_interest", "true")).strip().lower()
     include_accrued_interest = inc_int_raw not in ("false", "0", "no", "off")
-    privacy_raw = str(data.get("privacy_mode", "false")).strip().lower()
-    privacy_mode = privacy_raw in ("true", "1", "yes", "on")
     try:
         refresh_sec = int(data.get("quote_refresh_seconds", "15"))
         if refresh_sec == 60:
@@ -197,7 +193,6 @@ def get_user_preferences(db: Session, user_id: int) -> Dict[str, object]:
         "display_currency": display_currency,
         "cost_basis_method": cost_basis_method,
         "include_accrued_interest": include_accrued_interest,
-        "privacy_mode": privacy_mode,
         "quote_refresh_seconds": refresh_sec,
         "default_history_range": hist_range,
         "default_allocation_tab": alloc_tab,
@@ -224,7 +219,6 @@ def get_app_settings(
         display_currency=prefs["display_currency"],  # type: ignore[arg-type]
         cost_basis_method=prefs["cost_basis_method"],  # type: ignore[arg-type]
         include_accrued_interest=bool(prefs["include_accrued_interest"]),
-        privacy_mode=bool(prefs["privacy_mode"]),
         quote_refresh_seconds=int(prefs["quote_refresh_seconds"]),  # type: ignore[arg-type]
         default_history_range=prefs["default_history_range"],  # type: ignore[arg-type]
         default_allocation_tab=prefs["default_allocation_tab"],  # type: ignore[arg-type]
