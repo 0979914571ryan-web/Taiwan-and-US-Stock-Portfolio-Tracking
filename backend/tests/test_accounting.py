@@ -8,6 +8,7 @@ from app.services.accounting import (
     TxRecord,
     calculate_fee_and_tax,
     compute_accounting_state,
+    floor_twd,
 )
 
 
@@ -72,6 +73,19 @@ def test_fee_and_tax_calculation_tw_and_us():
     us = _us_overseas_account()
     # US overseas fee-free
     assert calculate_fee_and_tax(us, "BUY", "US", 100, 200.0) == (0.0, 0.0)
+
+
+def test_cash_dividend_twd_amount_is_floored_without_rounding_up():
+    assert floor_twd(123.9999999) == 123.0
+
+    div = DividendRecord(
+        1, 1, date(2025, 6, 1), "CASH", "TW", "2330", "台積電",
+        "TWD", 123.9999999, 0.0, 123.9999999, 1.0, 123.9999999,
+    )
+    state = compute_accounting_state(
+        {1: _tw_account()}, [], [div], strict=True
+    )
+    assert state.dividend_events[0].net_amount_twd == 123.0
 
 
 def test_strict_fifo_lot_consumption():

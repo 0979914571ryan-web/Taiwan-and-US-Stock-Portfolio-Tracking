@@ -16,16 +16,6 @@ from app.services.portfolio_builder import orm_to_account_configs
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 
-_FEE_FIELDS = (
-    "tw_fee_rate",
-    "tw_fee_discount",
-    "tw_min_fee",
-    "tw_odd_lot_min_fee",
-    "us_fee_free",
-    "us_fee_rate",
-    "us_min_fee",
-)
-
 
 def _run_account_dividend_sync_bg(provider: MarketDataProvider, user_id: int) -> None:
     db = SessionLocal()
@@ -57,13 +47,12 @@ def _schedule_account_dividend_sync(
 def _sync_account_transactions_after_param_change(
     db: Session,
     account: Account,
-    fee_changed: bool,
-    margin_rate_changed: bool,
-    pledge_rate_changed: bool,
 ) -> int:
-    """Recalculate existing transactions under this broker when explicitly requested (apply_to_existing=True)."""
-    if not (fee_changed or margin_rate_changed or pledge_rate_changed):
-        return 0
+    """
+    Force-recalculate ALL existing historical transactions under this broker when explicitly
+    requested (`apply_to_existing=True`), overwriting any previously entered manual fee,
+    tax, actual_twd_amount, self_funded_amount, and margin/pledge interest_rate.
+    """
     txs = db.query(Transaction).filter(Transaction.account_id == account.id).all()
     if not txs:
         return 0
@@ -71,24 +60,25 @@ def _sync_account_transactions_after_param_change(
     updated = 0
     for tx in txs:
         touched = False
-        if fee_changed and tx.tx_type in ("BUY", "SELL", "MARGIN_BUY", "MARGIN_SELL"):
-            # Preserve manually entered bank debit/credit amount (actual_twd_amount) if explicitly recorded
-            if tx.actual_twd_amount is None:
-                auto_fee, auto_tax = calculate_fee_and_tax(
-                    acct_cfg,
-                    tx.tx_type,
-                    (tx.market or "TW").upper(),
-                    tx.quantity,
-                    tx.price,
-                    is_etf=bool(tx.is_etf),
-                )
-                tx.fee = auto_fee
-                tx.tax = auto_tax
-                touched = True
-        if margin_rate_changed and tx.tx_type == "MARGIN_BUY":
-            tx.interest_rate = account.default_margin_rate
+        if tx.tx_type in ("BUY", "SELL", "MARGIN_BUY", "MARGIN_SELL"):
+            auto_fee, auto_tax = calculate_fee_and_tax(
+                acct_cfg,
+                tx.tx_type,
+                (tx.market or "TW").upper(),
+                tx.quantity,
+                tx.price,
+                is_etf=bool(tx.is_etf),
+            )
+            tx.fee = auto_fee
+            tx.tax = auto_tax
+            # Clear manually overridden settlement amount so new fee/tax take effect everywhere
+            tx.actual_twd_amount = None
+            if tx.tx_type == "MARGIN_BUY":
+                tx.interest_rate = account.default_margin_rate
+                # Clear stale self_funded_amount so accounting recomputes it from new fee & loan
+                tx.self_funded_amount = None
             touched = True
-        if pledge_rate_changed and tx.tx_type == "PLEDGE_SET":
+        elif tx.tx_type == "PLEDGE_SET":
             tx.interest_rate = account.default_pledge_rate
             touched = True
         if touched:
@@ -176,26 +166,13 @@ def update_default_account(
         "us_dividend_tax_rate" in updates
         and updates["us_dividend_tax_rate"] != account.us_dividend_tax_rate
     )
-    fee_changed = any(
-        f in updates and updates[f] != getattr(account, f) for f in _FEE_FIELDS
-    )
-    margin_rate_changed = (
-        "default_margin_rate" in updates
-        and updates["default_margin_rate"] != account.default_margin_rate
-    )
-    pledge_rate_changed = (
-        "default_pledge_rate" in updates
-        and updates["default_pledge_rate"] != account.default_pledge_rate
-    )
     for field, val in updates.items():
         setattr(account, field, val)
     if apply_to_existing:
-        _sync_account_transactions_after_param_change(
-            db, account, fee_changed, margin_rate_changed, pledge_rate_changed
-        )
+        _sync_account_transactions_after_param_change(db, account)
     db.commit()
     db.refresh(account)
-    if tax_changed:
+    if tax_changed or apply_to_existing:
         _schedule_account_dividend_sync(background_tasks, db, provider, effective_user.id)
     return account
 
@@ -266,17 +243,6 @@ def update_account(
         "us_dividend_tax_rate" in updates
         and updates["us_dividend_tax_rate"] != account.us_dividend_tax_rate
     )
-    fee_changed = any(
-        f in updates and updates[f] != getattr(account, f) for f in _FEE_FIELDS
-    )
-    margin_rate_changed = (
-        "default_margin_rate" in updates
-        and updates["default_margin_rate"] != account.default_margin_rate
-    )
-    pledge_rate_changed = (
-        "default_pledge_rate" in updates
-        and updates["default_pledge_rate"] != account.default_pledge_rate
-    )
     if "name" in updates and updates["name"]:
         updates["name"] = updates["name"].strip()
         conflict = (
@@ -295,13 +261,11 @@ def update_account(
         setattr(account, field, val)
 
     if apply_to_existing:
-        _sync_account_transactions_after_param_change(
-            db, account, fee_changed, margin_rate_changed, pledge_rate_changed
-        )
+        _sync_account_transactions_after_param_change(db, account)
 
     db.commit()
     db.refresh(account)
-    if tax_changed:
+    if tax_changed or apply_to_existing:
         _schedule_account_dividend_sync(background_tasks, db, provider, effective_user.id)
     return account
 

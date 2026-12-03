@@ -599,6 +599,8 @@ def test_extended_user_settings_and_json_backup_restore(client: TestClient):
     headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
     _create_broker(client, headers)
 
+    assert client.get("/api/settings", headers=headers).json()["quote_refresh_seconds"] == 15
+
     # Update all 5 extended user preferences and verify persistence
     r_set = client.put(
         "/api/settings",
@@ -618,6 +620,14 @@ def test_extended_user_settings_and_json_backup_restore(client: TestClient):
     assert s["default_history_range"] == "6M"
     assert s["default_allocation_tab"] == "market"
     assert s["default_benchmark_symbol"] == "^GSPC"
+
+    legacy_interval = client.put(
+        "/api/settings",
+        json={"quote_refresh_seconds": 60},
+        headers=headers,
+    )
+    assert legacy_interval.status_code == 200
+    assert legacy_interval.json()["quote_refresh_seconds"] == 15
 
     # Seed 1 transaction & 1 dividend
     r_tx = client.post(
@@ -885,6 +895,77 @@ def test_multi_broker_profiles_crud_and_fee_application(client: TestClient):
     assert client.delete(f"/api/transactions/{tx_body['id']}", headers=headers).status_code == 204
     assert client.delete(f"/api/accounts/{b2_id}", headers=headers).status_code == 204
     assert len(client.get("/api/accounts", headers=headers).json()) == 1
+
+
+def test_apply_to_existing_overwrites_manual_fee_settlement_and_interest(client: TestClient):
+    setup = client.post("/api/auth/setup", json={"username": "u_recalc_manual", "password": "password123"})
+    assert setup.status_code == 201
+    headers = {"Authorization": f"Bearer {setup.json()['access_token']}"}
+    account = _create_broker(
+        client,
+        headers,
+        name="重算測試券商",
+        tw_fee_discount=0.20,
+        default_margin_rate=0.0625,
+        default_pledge_rate=0.025,
+    )
+
+    def create_tx(**overrides):
+        payload = {
+            "account_id": account["id"],
+            "trade_date": "2025-05-02",
+            "market": "TW",
+            "symbol": "2330",
+            "quantity": 1000,
+            "price": 100,
+            **overrides,
+        }
+        response = client.post("/api/transactions", json=payload, headers=headers)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    cash_buy = create_tx(
+        tx_type="BUY",
+        fee=900,
+        actual_twd_amount=150000,
+    )
+    margin_buy = create_tx(
+        tx_type="MARGIN_BUY",
+        fee=800,
+        actual_twd_amount=90000,
+        margin_ratio=0.6,
+        self_funded_amount=90000,
+        loan_amount=60000,
+        interest_rate=0.12,
+    )
+    pledge = create_tx(
+        tx_type="PLEDGE_SET",
+        quantity=500,
+        price=0,
+        loan_amount=50000,
+        interest_rate=0.11,
+    )
+
+    response = client.put(
+        f"/api/accounts/{account['id']}",
+        json={
+            "tw_fee_discount": 0.60,
+            "default_margin_rate": 0.05,
+            "default_pledge_rate": 0.03,
+            "apply_to_existing": True,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    txs = {tx["id"]: tx for tx in client.get("/api/transactions", headers=headers).json()}
+
+    assert txs[cash_buy["id"]]["fee"] == 85.0
+    assert txs[cash_buy["id"]]["actual_twd_amount"] is None
+    assert txs[margin_buy["id"]]["fee"] == 85.0
+    assert txs[margin_buy["id"]]["actual_twd_amount"] is None
+    assert txs[margin_buy["id"]]["self_funded_amount"] is None
+    assert txs[margin_buy["id"]]["interest_rate"] == 0.05
+    assert txs[pledge["id"]]["interest_rate"] == 0.03
 
 
 def test_bulk_update_transactions_broker_recalc_and_notes(client: TestClient):

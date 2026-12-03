@@ -251,15 +251,34 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
         preparedFiles = await Promise.all(files.map(compressImageIfNeeded))
       }
       setParseStage('正在上傳並由 AI 引擎辨識解析中...')
+      const effectiveAccountId = selectedAccountId ?? accounts[0]?.id ?? null
       const res = await api.aiParseTable({
         files: preparedFiles,
         rawText: rawText.trim() || undefined,
         userHint: userHint.trim() || undefined,
         useAi: true,
-        accountId: selectedAccountId,
+        accountId: effectiveAccountId,
+      })
+      const targetAcct = accounts.find((a) => a.id === effectiveAccountId) ?? accounts[0] ?? null
+      const normalizedRows = res.rows.map((r) => {
+        if (!targetAcct || !['BUY', 'SELL', 'MARGIN_BUY', 'MARGIN_SELL'].includes(r.tx_type)) {
+          return r
+        }
+        const est = estimateRowFeeTax(r, targetAcct)
+        const nextFee = r.fee === null || r.fee === undefined || (r.fee <= 0 && est.fee > 0) ? est.fee : r.fee
+        const nextTax =
+          r.tax === null ||
+          r.tax === undefined ||
+          ((r.market || 'TW').toUpperCase() === 'TW' &&
+            (r.tx_type === 'SELL' || r.tx_type === 'MARGIN_SELL') &&
+            r.tax <= 0 &&
+            est.tax > 0)
+            ? est.tax
+            : r.tax
+        return { ...r, fee: nextFee, tax: nextTax }
       })
       setResult(res)
-      setRows(res.rows)
+      setRows(normalizedRows)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'AI 解析失敗，請稍後重試')
     } finally {
@@ -279,10 +298,10 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
     if ((row.market || 'TW').toUpperCase() === 'TW') {
       const rawFee = notional * acct.tw_fee_rate * acct.tw_fee_discount
       const minFee = row.quantity > 0 && row.quantity < 1000 ? acct.tw_odd_lot_min_fee : acct.tw_min_fee
-      const fee = Math.max(minFee, Math.floor(rawFee))
+      const fee = Math.max(minFee, Math.floor(rawFee + 1e-9))
       const tax =
         row.tx_type === 'SELL' || row.tx_type === 'MARGIN_SELL'
-          ? Math.floor(notional * (row.is_etf ? 0.001 : 0.003))
+          ? Math.floor(notional * (row.is_etf ? 0.001 : 0.003) + 1e-9)
           : 0
       return { fee, tax }
     }
@@ -296,8 +315,19 @@ export const ImportWizardModal: React.FC<ImportWizardModalProps> = ({
       prev.map((r, i) => {
         if (i !== idx) return r
         const next: AIConvertedRow = { ...r, ...patch, errors: [] }
+        if ('symbol' in patch && !('is_etf' in patch)) {
+          const sym = (next.symbol || '').trim().toUpperCase().replace(/\.TWO?$/, '')
+          if ((next.market || 'TW').toUpperCase() === 'TW') {
+            next.is_etf = /^00\d{2,4}[A-Z]?$/.test(sym)
+          }
+        }
         const recalcTriggered =
-          ('tx_type' in patch || 'quantity' in patch || 'price' in patch || 'market' in patch || 'is_etf' in patch) &&
+          ('tx_type' in patch ||
+            'quantity' in patch ||
+            'price' in patch ||
+            'market' in patch ||
+            'is_etf' in patch ||
+            'symbol' in patch) &&
           !('fee' in patch) &&
           !('tax' in patch)
         if (recalcTriggered && activeAccount) {

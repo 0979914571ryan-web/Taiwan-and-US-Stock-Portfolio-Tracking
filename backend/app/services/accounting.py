@@ -224,6 +224,11 @@ def normalize_symbol(symbol: str) -> str:
     return symbol.strip().upper()
 
 
+def floor_twd(val: float) -> float:
+    """Floor a TWD amount to an integer (無條件捨去小數點) safely using Decimal arithmetic."""
+    return float(Decimal(str(val)).to_integral_value(rounding=ROUND_FLOOR))
+
+
 def calculate_fee_and_tax(
     account: AccountConfig,
     tx_type: str,
@@ -1048,7 +1053,8 @@ def apply_dividend(state: AccountingState, div: DividendRecord) -> None:
             )
         )
     elif div.dividend_type == "CASH":
-        net_twd = div.net_amount_twd if div.net_amount_twd > 0 else div.net_amount * (div.fx_rate or 1.0)
+        raw_net_twd = div.net_amount_twd if div.net_amount_twd > 0 else div.net_amount * (div.fx_rate or 1.0)
+        net_twd = floor_twd(raw_net_twd)
         state.dividend_events.append(
             DividendEvent(
                 event_date=div.pay_date,

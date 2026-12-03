@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.models import Account, Dividend, Transaction, User
-from app.services.accounting import EPS, compute_accounting_state, normalize_symbol
+from app.services.accounting import EPS, compute_accounting_state, floor_twd, normalize_symbol
 from app.services.market_data import MarketDataProvider, is_tw_symbol
 from app.services.portfolio_builder import (
     orm_to_account_configs,
@@ -266,9 +266,9 @@ def sync_dividends_from_market(
 
                     tax_rate = acct.us_dividend_tax_rate if mkt == "US" else 0.0
                     tax = round(gross * tax_rate, 2)
-                    net = round(max(0.0, gross - tax), 2)
+                    net = floor_twd(max(0.0, gross - tax)) if currency == "TWD" else round(max(0.0, gross - tax), 2)
                     fx = _lookup_fx_on_or_before(fx_series, ex_date, fallback_fx) if currency == "USD" else 1.0
-                    net_twd = round(net * fx, 2)
+                    net_twd = floor_twd(net * fx)
                     auto_note = f"除息日 {ex_date.isoformat()} · 每股 {per_share:g} {currency} × {held_qty:g} 股"
                     resolved_nm = sym_name.get(sym, sym)
 
@@ -343,9 +343,9 @@ def sync_dividends_from_market(
                 gross = round(held_qty * per_share, 2)
                 tax_rate = acct.us_dividend_tax_rate if mkt == "US" else 0.0
                 tax = round(gross * tax_rate, 2)
-                net = round(max(0.0, gross - tax), 2)
+                net = floor_twd(max(0.0, gross - tax)) if currency == "TWD" else round(max(0.0, gross - tax), 2)
                 fx = existing.fx_rate if existing.fx_rate and existing.fx_rate > 0 else 1.0
-                net_twd = round(net * fx, 2)
+                net_twd = floor_twd(net * fx)
                 auto_note = f"除息日 {pay_dt.isoformat()} · 每股 {per_share:g} {currency} × {held_qty:g} 股"
                 if (
                     abs(existing.gross_amount - gross) > 0.01

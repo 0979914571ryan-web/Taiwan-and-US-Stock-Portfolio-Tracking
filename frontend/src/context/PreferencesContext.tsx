@@ -38,20 +38,21 @@ const DEFAULT_PREFS: UserPreferences = {
   costBasisMethod: 'FIFO',
   includeAccruedInterest: true,
   privacyMode: false,
-  quoteRefreshSeconds: 60,
+  quoteRefreshSeconds: 15,
   defaultHistoryRange: '6M',
   defaultAllocationTab: 'symbol',
   defaultBenchmarkSymbol: '^TWII',
 }
 
 function normalizePrefs(raw: Partial<UserPreferences>): UserPreferences {
-  const refresh =
+  const parsedRefresh =
     typeof raw.quoteRefreshSeconds === 'number' &&
     Number.isFinite(raw.quoteRefreshSeconds) &&
     raw.quoteRefreshSeconds >= 0 &&
     raw.quoteRefreshSeconds <= 3600
       ? Math.round(raw.quoteRefreshSeconds)
-      : 60
+      : 15
+  const refresh = parsedRefresh === 60 ? 15 : parsedRefresh
   const range = VALID_RANGES.includes(raw.defaultHistoryRange as HistoryRange)
     ? (raw.defaultHistoryRange as HistoryRange)
     : '6M'

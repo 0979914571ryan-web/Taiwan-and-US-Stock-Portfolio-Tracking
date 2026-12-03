@@ -381,16 +381,15 @@ def validate_import_rows(
                 errors.append("股票質押 PLEDGE_SET 必須填寫 loan_amount（質押借款金額）")
             if tx_type == "MERGER_SWAP" and not target_symbol:
                 errors.append("併購換股 MERGER_SWAP 必須填寫 target_symbol（目標股票代號）")
-            if fee is None or tax is None:
-                if acct is not None:
-                    calc_fee, calc_tax = calculate_fee_and_tax(acct, tx_type, market, quantity, price, is_etf)
-                    if fee is None:
-                        fee = calc_fee
-                    if tax is None:
-                        tax = calc_tax
-                else:
-                    fee = fee or 0.0
-                    tax = tax or 0.0
+            if acct is not None and tx_type in ("BUY", "SELL", "MARGIN_BUY", "MARGIN_SELL"):
+                calc_fee, calc_tax = calculate_fee_and_tax(acct, tx_type, market, quantity, price, is_etf)
+                if fee is None or (fee <= 0 and calc_fee > 0):
+                    fee = calc_fee
+                if tax is None or (market == "TW" and tx_type in ("SELL", "MARGIN_SELL") and tax <= 0 and calc_tax > 0):
+                    tax = calc_tax
+            else:
+                fee = fee or 0.0
+                tax = tax or 0.0
         else:
             if tx_type == "CASH_DIVIDEND":
                 gross = price if price > 0 else (actual_twd or 0.0)

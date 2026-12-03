@@ -1602,7 +1602,7 @@ export const SettingsPage: React.FC = () => {
                 <span>
                   <strong>儲存時同步重算此券商既有歷史交易的手續費與利率</strong>
                   <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    預設不勾選以保護既有歷史成本不被竄改；勾選後僅會重算未手動填寫「實際台幣扣款金額」之歷史交易。
+                    預設不勾選以保護既有歷史成本不被竄改；勾選後會覆蓋並重算此券商所有歷史交易的手續費、證交稅與融資／質押利率（包含先前手動輸入之參數）。
                   </span>
                 </span>
               </label>

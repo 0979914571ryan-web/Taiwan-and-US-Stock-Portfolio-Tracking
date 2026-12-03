@@ -4,7 +4,7 @@ Abstract MarketDataProvider Layer + YFinance Primary + TWSE/TPEX Fallback + Cach
 Features:
 - Abstract `MarketDataProvider` interface for clean extensibility & test mocking.
 - Smart Taiwan ticker mapping: handles listed `.TW`, OTC `.TWO`, US stocks, and `USDTWD=X`.
-- In-memory TTL cache (default 180s) for intraday quotes + manual force_refresh support.
+- In-memory short-TTL cache for intraday quotes + manual force_refresh support.
 - Database-backed historical closing price cache (`market_price_cache`) to avoid repeated downloads.
 - TWSE / TPEX public API fallback for Taiwan live quotes when yfinance fails.
 """

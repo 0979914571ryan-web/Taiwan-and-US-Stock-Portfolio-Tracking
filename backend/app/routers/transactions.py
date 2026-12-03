@@ -32,6 +32,7 @@ from app.services.accounting import (
     AccountingError,
     calculate_fee_and_tax,
     compute_accounting_state,
+    floor_twd,
     normalize_symbol,
 )
 from app.services.ai_importer import UploadItem, parse_arbitrary_table
@@ -565,6 +566,10 @@ def list_dividends(
     result = []
     for d in divs:
         item = DividendRead.model_validate(d)
+        if item.dividend_type == "CASH":
+            item.net_amount_twd = floor_twd(item.net_amount_twd)
+            if item.currency == "TWD":
+                item.net_amount = floor_twd(item.net_amount)
         item.account_name = acct_map.get(d.account_id, "")
         result.append(item)
     return result
@@ -604,8 +609,10 @@ def create_dividend(
             if payload.tax_amount is not None
             else (round(gross * account.us_dividend_tax_rate, 2) if payload.market.upper() == "US" else 0.0)
         )
-        net = payload.net_amount if payload.net_amount is not None else max(0.0, gross - tax)
-        net_twd = payload.net_amount_twd if payload.net_amount_twd is not None else round(net * fx, 2)
+        raw_net = payload.net_amount if payload.net_amount is not None else max(0.0, gross - tax)
+        net = floor_twd(raw_net) if cur == "TWD" else round(raw_net, 2)
+        raw_net_twd = payload.net_amount_twd if payload.net_amount_twd is not None else net * fx
+        net_twd = floor_twd(raw_net_twd)
         stock_shares = 0.0
     else:
         gross = tax = net = net_twd = 0.0
@@ -677,9 +684,14 @@ def update_dividend(
 
     if div.dividend_type == "CASH":
         if "net_amount" not in updates and ("gross_amount" in updates or "tax_amount" in updates):
-            div.net_amount = max(0.0, div.gross_amount - div.tax_amount)
+            raw_net = max(0.0, div.gross_amount - div.tax_amount)
+            div.net_amount = floor_twd(raw_net) if div.currency == "TWD" else round(raw_net, 2)
+        elif div.currency == "TWD":
+            div.net_amount = floor_twd(div.net_amount)
         if "net_amount_twd" not in updates:
-            div.net_amount_twd = round(div.net_amount * (div.fx_rate if div.currency == "USD" else 1.0), 2)
+            div.net_amount_twd = floor_twd(div.net_amount * (div.fx_rate if div.currency == "USD" else 1.0))
+        else:
+            div.net_amount_twd = floor_twd(div.net_amount_twd)
 
     db.flush()
     if div.dividend_type == "STOCK" or "dividend_type" in updates or "stock_shares" in updates or "account_id" in updates:
@@ -893,8 +905,9 @@ async def commit_import(
                     tax = float(d["tax"])  # type: ignore[arg-type]
                 else:
                     tax = round(gross * acct_cfg.us_dividend_tax_rate, 2) if str(d["market"]).upper() == "US" else 0.0
-                net = max(0.0, gross - tax)
-                net_twd = float(d["actual_twd_amount"]) if d["actual_twd_amount"] else round(net * fx_val, 2)  # type: ignore[arg-type]
+                raw_net = max(0.0, gross - tax)
+                net = floor_twd(raw_net) if cur == "TWD" else round(raw_net, 2)
+                net_twd = floor_twd(float(d["actual_twd_amount"])) if d["actual_twd_amount"] else floor_twd(net * fx_val)  # type: ignore[arg-type]
                 div = Dividend(
                     account_id=acct_id,
                     pay_date=td,
@@ -1145,8 +1158,9 @@ def ai_commit_rows(
             if tx_type == "CASH_DIVIDEND":
                 gross = row.price if row.price > 0 else (row.actual_twd_amount or 0.0)
                 tax = row.tax if row.tax is not None else (round(gross * acct_cfg.us_dividend_tax_rate, 2) if mkt == "US" else 0.0)
-                net = max(0.0, gross - tax)
-                net_twd = row.actual_twd_amount if (row.actual_twd_amount and row.actual_twd_amount > 0) else round(net * fx, 2)
+                raw_net = max(0.0, gross - tax)
+                net = floor_twd(raw_net) if cur == "TWD" else round(raw_net, 2)
+                net_twd = floor_twd(row.actual_twd_amount) if (row.actual_twd_amount and row.actual_twd_amount > 0) else floor_twd(net * fx)
                 div = Dividend(
                     account_id=target_acct.id,
                     pay_date=td,
@@ -1207,6 +1221,14 @@ def ai_commit_rows(
                     resolved_interest_rate = acct_cfg.default_margin_rate
                 elif tx_type == "PLEDGE_SET":
                     resolved_interest_rate = acct_cfg.default_pledge_rate
+            resolved_actual_twd = row.actual_twd_amount
+            resolved_self_funded = row.self_funded_amount
+            if tx_type == "MARGIN_BUY" and resolved_actual_twd is not None and row.quantity > 0 and row.price > 0:
+                notional_twd = row.quantity * row.price * (fx if cur == "USD" else 1.0)
+                if resolved_actual_twd < notional_twd * 0.9:
+                    if resolved_self_funded is None:
+                        resolved_self_funded = resolved_actual_twd
+                    resolved_actual_twd = None
             tx = Transaction(
                 account_id=target_acct.id,
                 trade_date=td,
@@ -1221,9 +1243,9 @@ def ai_commit_rows(
                 fx_rate=fx,
                 fee=resolved_fee,
                 tax=resolved_tax,
-                actual_twd_amount=row.actual_twd_amount,
+                actual_twd_amount=resolved_actual_twd,
                 margin_ratio=row.margin_ratio,
-                self_funded_amount=row.self_funded_amount,
+                self_funded_amount=resolved_self_funded,
                 loan_amount=row.loan_amount,
                 interest_rate=resolved_interest_rate,
                 collateral_haircut=row.collateral_haircut,

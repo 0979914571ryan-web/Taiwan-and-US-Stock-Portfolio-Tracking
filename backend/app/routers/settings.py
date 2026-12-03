@@ -51,7 +51,7 @@ DEFAULT_SETTINGS = {
     "cost_basis_method": "FIFO",
     "include_accrued_interest": "true",
     "privacy_mode": "false",
-    "quote_refresh_seconds": "60",
+    "quote_refresh_seconds": "15",
     "default_history_range": "6M",
     "default_allocation_tab": "symbol",
     "default_benchmark_symbol": "^TWII",
@@ -178,11 +178,13 @@ def get_user_preferences(db: Session, user_id: int) -> Dict[str, object]:
     privacy_raw = str(data.get("privacy_mode", "false")).strip().lower()
     privacy_mode = privacy_raw in ("true", "1", "yes", "on")
     try:
-        refresh_sec = int(data.get("quote_refresh_seconds", "60"))
+        refresh_sec = int(data.get("quote_refresh_seconds", "15"))
+        if refresh_sec == 60:
+            refresh_sec = 15
         if refresh_sec < 0 or refresh_sec > 3600:
-            refresh_sec = 60
+            refresh_sec = 15
     except ValueError:
-        refresh_sec = 60
+        refresh_sec = 15
     hist_range = str(data.get("default_history_range", "6M")).upper()
     if hist_range not in ("1M", "3M", "6M", "YTD", "1Y", "ALL"):
         hist_range = "6M"

@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 10 * 1024 * 1024  # 10 MB
     rate_limit_enabled: bool = True
 
-    quote_cache_ttl_seconds: int = 60
+    quote_cache_ttl_seconds: int = 5
     auto_refresh_quotes_seconds: int = 60
     auto_sync_dividends_seconds: int = 3600
     enable_background_scheduler: bool = True

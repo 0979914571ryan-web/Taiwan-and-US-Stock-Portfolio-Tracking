@@ -234,8 +234,15 @@ def _map_tx_type(raw: str, allow_default: bool = True) -> str:
     tokens = [t for t in re.split(r"[\s/,|()（）\[\]\-]+", s) if t]
     token_set = set(tokens)
 
-    # Check margin context first (works for both "資賣" and combined "融資 賣出" / "融資 S")
-    is_margin = ("融資" in s) or ("資買" in s) or ("資賣" in s) or ("MARGIN" in s)
+    # Check margin context first (works for "資賣", "資 買", "融資 賣出", "信用買進", "融資 S", etc.)
+    is_margin = (
+        ("融資" in s)
+        or ("資買" in s)
+        or ("資賣" in s)
+        or ("信用" in s)
+        or ("MARGIN" in s)
+        or ("資" in token_set)
+    )
     is_sell_hint = (
         ("S" in token_set)
         or any(
@@ -297,6 +304,9 @@ def _map_tx_type(raw: str, allow_default: bool = True) -> str:
             return "MARGIN_SELL"
         if is_buy_hint:
             return "MARGIN_BUY"
+        if allow_default:
+            return "MARGIN_BUY"
+        return ""
 
     # Cash sell vs cash buy
     if is_sell_hint and not is_buy_hint:
@@ -960,7 +970,8 @@ def _build_ai_prompt(extracted: ExtractedInputs, user_hint: str = "") -> str:
         "6. tx_type 僅能為：BUY, SELL, MARGIN_BUY, MARGIN_SELL, MARGIN_REPAY, "
         "COLLATERAL_SET, COLLATERAL_RELEASE, PLEDGE_SET, PLEDGE_RELEASE, CASH_DIVIDEND, STOCK_DIVIDEND。\n"
         "7. 美股設 market='US', currency='USD'；台股設 market='TW', currency='TWD', fx_rate=1.0。\n"
-        "8. 若原始資料未提供手續費或證交稅（尤其是融資買進／現股買進截圖未顯示手續費欄位時），fee 與 tax 請務必填 null（切勿填 0），系統會依所選券商折數與低消自動補算。\n"
+        "8. 若原始資料未提供手續費或證交稅（尤其是融資買進／融資賣出／現股買進截圖未顯示手續費欄位，或顯示 0／- 時），fee 與 tax 請務必填 null（切勿填 0），系統會依所選券商折數與低消自動補算。\n"
+        "9. 融資買進（MARGIN_BUY）時，actual_twd_amount 請務必填 null（切勿將「自備款／淨收付／應付交割款」填入 actual_twd_amount，自備款請填 self_funded_amount、融資借款請填 loan_amount），否則會蓋掉手續費與總成本計算。\n"
         f"{hint_block}\n"
         + (f"以下是文字與表格資料內容：\n{combined_text}" if combined_text else "請仔細辨識附帶的圖片／PDF 文件中的所有交易紀錄。")
     )
@@ -1243,8 +1254,18 @@ def _finalize_and_validate_row(row: AIConvertedRow, account: AccountConfig) -> A
         # If sell tax omitted or 0 on TW stocks/ETFs (statutory tax always applies), auto-fill statutory tax
         if row.tax is None or (row.market.upper() == "TW" and row.tax <= 0 and calc_tax > 0):
             row.tax = calc_tax
-        if row.tx_type == "MARGIN_BUY" and row.interest_rate is None:
-            row.interest_rate = account.default_margin_rate
+        if row.tx_type == "MARGIN_BUY":
+            if row.interest_rate is None:
+                row.interest_rate = account.default_margin_rate
+            # Guard against AI/statement placing margin self-funded debit into actual_twd_amount
+            # (which would mask total_cost_twd and ignore brokerage fees in accounting!)
+            if row.actual_twd_amount is not None and row.quantity > 0 and row.price > 0:
+                fx_mult = row.fx_rate if (row.currency.upper() == "USD" and row.fx_rate > 0) else 1.0
+                notional_twd = row.quantity * row.price * fx_mult
+                if row.actual_twd_amount < notional_twd * 0.9:
+                    if row.self_funded_amount is None:
+                        row.self_funded_amount = row.actual_twd_amount
+                    row.actual_twd_amount = None
     elif row.tx_type == "CASH_DIVIDEND":
         if row.price <= 0 and (row.actual_twd_amount is None or row.actual_twd_amount <= 0):
             errors.append("現金股利缺少金額")

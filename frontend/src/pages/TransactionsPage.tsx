@@ -694,7 +694,7 @@ export const TransactionsPage: React.FC = () => {
                     </td>
                     <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap ${pnlText(1)}`}>
                       {d.dividend_type === 'CASH'
-                        ? maskText(formatExactMoney(d.net_amount_twd, 'TWD'))
+                        ? maskText(formatExactMoney(Math.floor(d.net_amount_twd + 1e-9), 'TWD', 0))
                         : `+${formatExactNumber(d.stock_shares)} 股`}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500 max-w-xs truncate">
