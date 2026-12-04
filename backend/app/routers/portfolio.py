@@ -18,6 +18,7 @@ from app.schemas import (
     HistoryResponse,
     PortfolioSummaryResponse,
     RealizedStatsResponse,
+    StockSearchItem,
 )
 from app.services.accounting import compute_accounting_state, normalize_symbol
 from app.services.dividend_sync import (
@@ -452,9 +453,63 @@ def get_realized_stats(
     return build_realized_stats(state, granularity=granularity)
 
 
+@router.get("/stocks/search", response_model=List[StockSearchItem])
+def search_stocks(
+    q: str = Query(default="", max_length=64),
+    limit: int = Query(default=12, ge=1, le=30),
+    provider: MarketDataProvider = Depends(get_market_data_provider),
+    _: User = Depends(get_current_user),
+):
+    cleaned = q.strip()
+    if not cleaned:
+        return []
+    return [StockSearchItem(**item) for item in provider.search_stocks(cleaned, limit=limit)]
+
+
 @router.get("/benchmark/presets")
 def get_benchmark_presets(_: User = Depends(get_current_user)):
     return [{"symbol": k, "name": v} for k, v in BENCHMARK_PRESETS.items()]
+
+
+_BENCHMARK_ALIASES: Dict[str, str] = {
+    "加權指數": "^TWII",
+    "台灣加權指數": "^TWII",
+    "大盤": "^TWII",
+    "TWII": "^TWII",
+    "標普500": "^GSPC",
+    "S&P500": "^GSPC",
+    "S&P 500": "^GSPC",
+    "SP500": "^GSPC",
+    "GSPC": "^GSPC",
+    "費城半導體": "^SOX",
+    "費半": "^SOX",
+    "SOX": "^SOX",
+    "那斯達克": "^IXIC",
+    "納斯達克": "^IXIC",
+    "NASDAQ": "^IXIC",
+}
+
+
+def _resolve_benchmark_symbol(raw_symbol: str, provider: MarketDataProvider) -> str:
+    cleaned = raw_symbol.strip()
+    if not cleaned:
+        return ""
+    alias_hit = _BENCHMARK_ALIASES.get(cleaned.upper()) or _BENCHMARK_ALIASES.get(cleaned)
+    if alias_hit:
+        return alias_hit
+    # Handle "2330 台積電" or "台積電 2330"
+    parts = cleaned.split()
+    if len(parts) >= 2:
+        if all(c.isalnum() or c in ".-^" for c in parts[0]):
+            return parts[0].upper()
+        if all(c.isalnum() or c in ".-^" for c in parts[-1]):
+            return parts[-1].upper()
+    # If input contains CJK characters (e.g. "台積電", "元大台灣50"), search directory
+    if any("\u4e00" <= ch <= "\u9fff" for ch in cleaned):
+        hits = provider.search_stocks(cleaned, limit=5)
+        if hits:
+            return str(hits[0]["symbol"]).strip().upper()
+    return cleaned.upper()
 
 
 @router.get("/benchmark", response_model=BenchmarkResponse)
@@ -477,7 +532,7 @@ def get_benchmark_comparison(
         provider=provider,
         effective_user=effective_user,
     )
-    normalized_symbol = symbol.strip().upper()
+    normalized_symbol = _resolve_benchmark_symbol(symbol, provider)
     if not history.points:
         validation_end = today_taipei()
         validation_start = validation_end - timedelta(days=365)

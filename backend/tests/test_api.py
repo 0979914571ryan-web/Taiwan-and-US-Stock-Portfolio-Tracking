@@ -262,6 +262,33 @@ def test_unknown_benchmark_returns_not_found_when_portfolio_is_empty(client: Tes
     assert response.json()["detail"].startswith("找不到此股票")
 
 
+def test_stock_search_and_benchmark_name_resolution(client: TestClient):
+    setup = client.post("/api/auth/setup", json={"username": "search_tester", "password": "password123"})
+    assert setup.status_code == 201
+    headers = {"Authorization": f"Bearer {setup.json()['access_token']}"}
+
+    # Search by Chinese name & ticker
+    r_tw = client.get("/api/portfolio/stocks/search?q=台積電", headers=headers)
+    assert r_tw.status_code == 200
+    items_tw = r_tw.json()
+    assert any(it["symbol"] == "2330" and it["market"] == "TW" for it in items_tw)
+
+    r_us = client.get("/api/portfolio/stocks/search?q=NVDA", headers=headers)
+    assert r_us.status_code == 200
+    items_us = r_us.json()
+    assert any(it["symbol"] == "NVDA" and it["market"] == "US" for it in items_us)
+
+    # Benchmark accepts Chinese name, alias, and "symbol name" format
+    r_bench_name = client.get("/api/portfolio/benchmark?symbol=台積電&range=6M", headers=headers)
+    assert r_bench_name.status_code == 200
+
+    r_bench_pair = client.get("/api/portfolio/benchmark?symbol=2330%20台積電&range=6M", headers=headers)
+    assert r_bench_pair.status_code == 200
+
+    r_bench_alias = client.get("/api/portfolio/benchmark?symbol=費城半導體&range=6M", headers=headers)
+    assert r_bench_alias.status_code == 200
+
+
 def test_sample_csv_batch_import_end_to_end(client: TestClient):
     from pathlib import Path
 

@@ -18,6 +18,7 @@ import type {
   PortfolioSummary,
   RealizedStatsResponse,
   RestoreBackupResponse,
+  StockSearchItem,
   Transaction,
   TransactionBulkUpdatePayload,
   TransactionBulkUpdateResponse,
@@ -361,6 +362,10 @@ export const api = {
   getBenchmark: (symbol: string, range: string, includeDividends: boolean) =>
     request<BenchmarkResponse>(
       `/api/portfolio/benchmark?symbol=${encodeURIComponent(symbol)}&range=${range}&include_dividends=${includeDividends}`
+    ),
+  searchStocks: (q: string, limit = 12) =>
+    request<StockSearchItem[]>(
+      `/api/portfolio/stocks/search?q=${encodeURIComponent(q)}&limit=${limit}`
     ),
 
   // Settings & Export

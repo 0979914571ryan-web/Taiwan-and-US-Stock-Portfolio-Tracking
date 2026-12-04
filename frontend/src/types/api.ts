@@ -522,3 +522,11 @@ export interface AITestResponse {
   model: string
   message: string
 }
+
+export interface StockSearchItem {
+  symbol: string
+  name: string
+  market: 'TW' | 'US'
+  is_etf: boolean
+  exchange?: string | null
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, SlidersHorizontal, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Loader2, SlidersHorizontal, X } from 'lucide-react'
+import { api } from '../api/client'
 import type { Account, Transaction, TransactionPayload, TxType } from '../types/api'
 import { useOnboarding } from '../context/OnboardingContext'
 import { ModalPortal } from './ModalPortal'
@@ -206,6 +207,8 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
   const [error, setError] = useState<string | null>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [showSuggestions, setShowSuggestions] = useState(false)
+  const [remoteSuggestions, setRemoteSuggestions] = useState<StockSuggestion[]>([])
+  const [searchingRemote, setSearchingRemote] = useState(false)
 
   const today = getDateOffset(0)
 
@@ -249,37 +252,85 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
   const effectiveCurrency: 'TWD' | 'USD' = effectiveMarket === 'US' ? 'USD' : 'TWD'
   const effectiveIsEtf: boolean = isEtfOverride !== null ? isEtfOverride : parsedStock.isEtf
 
-  // Merge user's recent stocks ahead of common defaults
+  // Debounced full-market stock search (TWSE + TPEX + US via backend)
+  useEffect(() => {
+    const q = stockInput.trim()
+    if (!open || !q) {
+      setRemoteSuggestions([])
+      setSearchingRemote(false)
+      return
+    }
+    let cancelled = false
+    setSearchingRemote(true)
+    const timer = window.setTimeout(async () => {
+      try {
+        const items = await api.searchStocks(q, 12)
+        if (!cancelled) {
+          setRemoteSuggestions(
+            items.map((it) => ({
+              symbol: it.symbol,
+              name: it.name,
+              market: it.market,
+              is_etf: Boolean(it.is_etf),
+            }))
+          )
+        }
+      } catch {
+        if (!cancelled) setRemoteSuggestions([])
+      } finally {
+        if (!cancelled) setSearchingRemote(false)
+      }
+    }, 180)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, stockInput])
+
+  // Merge user's recent stocks, remote search hits, and common defaults
   const allSuggestions = useMemo(() => {
     const seen = new Set<string>()
     const merged: StockSuggestion[] = []
-    for (const s of [...recentStocks, ...COMMON_STOCKS]) {
-      const key = s.symbol.toUpperCase()
-      if (!key || seen.has(key)) continue
+    for (const s of [...recentStocks, ...remoteSuggestions, ...COMMON_STOCKS]) {
+      const key = `${s.symbol.toUpperCase()}:${s.market}`
+      if (!s.symbol || seen.has(key)) continue
       seen.add(key)
       merged.push(s)
     }
     return merged
-  }, [recentStocks])
+  }, [recentStocks, remoteSuggestions])
 
   const normalizedStockSymbol = parsedStock.symbol.toUpperCase().replace(/\.TWO?$/, '')
-  const hasStockMatch = allSuggestions.some(
-    (s) =>
-      s.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol ||
-      s.name.trim().toLowerCase() === parsedStock.name.trim().toLowerCase()
+  const matchedSuggestion = useMemo(
+    () =>
+      allSuggestions.find(
+        (s) =>
+          s.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol ||
+          (parsedStock.name.trim() !== '' &&
+            s.name.trim().toLowerCase() === parsedStock.name.trim().toLowerCase())
+      ) || null,
+    [allSuggestions, normalizedStockSymbol, parsedStock.name]
   )
+  const looksLikeValidTicker =
+    /^\d{4,6}[A-Za-z]?$/.test(normalizedStockSymbol) ||
+    /^[A-Za-z]{1,6}([.-][A-Za-z]{1,2})?$/.test(normalizedStockSymbol)
+  const hasStockMatch = Boolean(matchedSuggestion) || looksLikeValidTicker
 
   const filteredSuggestions = useMemo(() => {
     const q = stockInput.trim().toLowerCase()
-    if (!q) return allSuggestions.slice(0, 6)
+    if (!q) return allSuggestions.slice(0, 8)
+    const tokens = q.split(/\s+/).filter(Boolean)
     return allSuggestions
-      .filter(
-        (s) =>
-          s.symbol.toLowerCase().includes(q) ||
-          s.name.toLowerCase().includes(q) ||
-          s.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol
-      )
-      .slice(0, 6)
+      .filter((s) => {
+        const symL = s.symbol.toLowerCase()
+        const symClean = s.symbol.toUpperCase().replace(/\.TWO?$/, '')
+        const nameL = s.name.toLowerCase()
+        if (symL.includes(q) || nameL.includes(q) || symClean === normalizedStockSymbol) {
+          return true
+        }
+        return tokens.some((t) => symL.includes(t) || nameL.includes(t))
+      })
+      .slice(0, 8)
   }, [stockInput, allSuggestions, normalizedStockSymbol])
 
   // Close modal with Escape key
@@ -421,29 +472,68 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
       setError('請輸入股票代號或名稱（例如：2330 台積電 或 NVDA）')
       return
     }
-    if (!hasStockMatch) {
-      setError('找不到此股票，請選擇建議清單中的股票代號或名稱')
-      return
-    }
     if (isMergerSwap && (!parsedTargetStock.symbol || parsedTargetStock.symbol === parsedStock.symbol)) {
       setError('併購換股／換代號請輸入與原代號不同的目標新股票代號（例如：2887 台新新光金 或 META）')
       return
     }
     setSubmitting(true)
     try {
+      let finalSymbol = matchedSuggestion?.symbol || parsedStock.symbol
+      let finalName =
+        matchedSuggestion?.name ||
+        (parsedStock.name && parsedStock.name !== parsedStock.symbol ? parsedStock.name : finalSymbol)
+      let finalMarket: 'TW' | 'US' =
+        marketOverride === 'AUTO' ? (matchedSuggestion?.market || parsedStock.market) : marketOverride
+      let finalIsEtf: boolean =
+        isEtfOverride !== null
+          ? isEtfOverride
+          : matchedSuggestion
+            ? Boolean(matchedSuggestion.is_etf)
+            : parsedStock.isEtf
+
+      // If user submitted directly without clicking a suggestion, resolve via full-market search
+      if (!matchedSuggestion) {
+        try {
+          const hits = await api.searchStocks(stockInput.trim(), 5)
+          const exact =
+            hits.find(
+              (h) =>
+                h.symbol.toUpperCase().replace(/\.TWO?$/, '') === normalizedStockSymbol ||
+                h.name.trim().toLowerCase() === stockInput.trim().toLowerCase()
+            ) || (!looksLikeValidTicker ? hits[0] : undefined)
+          if (exact) {
+            finalSymbol = exact.symbol
+            finalName = exact.name || exact.symbol
+            if (marketOverride === 'AUTO') finalMarket = exact.market
+            if (isEtfOverride === null) finalIsEtf = Boolean(exact.is_etf)
+          } else if (!looksLikeValidTicker) {
+            setError('找不到此股票，請確認股票代號或從建議清單選擇')
+            setSubmitting(false)
+            return
+          }
+        } catch {
+          if (!looksLikeValidTicker) {
+            setError('找不到此股票，請確認股票代號或名稱')
+            setSubmitting(false)
+            return
+          }
+        }
+      }
+
+      const finalCurrency: 'TWD' | 'USD' = finalMarket === 'US' ? 'USD' : 'TWD'
       const payload: TransactionPayload = {
         account_id: selectedAccount?.id ?? initialTx?.account_id ?? prefill?.account_id ?? null,
         trade_date: tradeDate,
         tx_type: txType,
-        market: effectiveMarket,
-        symbol: parsedStock.symbol,
-        name: parsedStock.name,
-        is_etf: effectiveIsEtf,
+        market: finalMarket,
+        symbol: finalSymbol,
+        name: finalName,
+        is_etf: finalIsEtf,
         quantity: parseFloat(quantity),
         price: needsPrice || isCapitalReduction || isMergerSwap ? parseFloat(price) || 0 : 0,
-        currency: effectiveCurrency,
+        currency: finalCurrency,
         // US FX rate is automatically fetched by backend based on trade_date
-        fx_rate: effectiveCurrency === 'USD' ? null : 1.0,
+        fx_rate: finalCurrency === 'USD' ? null : 1.0,
         fee: isCapitalReduction || isMergerSwap ? 0 : feeOverride !== '' ? parseFloat(feeOverride) : null,
         tax: isCapitalReduction || isMergerSwap ? 0 : taxOverride !== '' ? parseFloat(taxOverride) : null,
         margin_ratio: isMarginBuy && marginRatio !== '' ? parseFloat(marginRatio) : null,
@@ -622,7 +712,13 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                     </span>
                   </button>
                   ))}
-                {stockInput.trim() && !hasStockMatch && (
+                {searchingRemote && (
+                  <div className="flex items-center gap-1.5 px-3.5 py-2 text-xs text-slate-400">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>搜尋台美股市場中…</span>
+                  </div>
+                )}
+                {!searchingRemote && stockInput.trim() && !hasStockMatch && (
                   <div className="px-3.5 py-2 text-xs text-slate-500 dark:text-slate-400">
                     {filteredSuggestions.length > 0
                       ? '請從建議清單選擇股票以完成輸入'
@@ -631,7 +727,7 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                 )}
               </div>
             )}
-            {stockInput.trim() && !hasStockMatch && !showSuggestions && (
+            {!searchingRemote && stockInput.trim() && !hasStockMatch && !showSuggestions && (
               <p className="mt-1 text-xs text-red-500">
                 {filteredSuggestions.length > 0
                   ? '請從建議清單選擇股票以完成輸入'

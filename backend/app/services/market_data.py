@@ -245,6 +245,46 @@ class MarketDataProvider(ABC):
                 resolved[sym] = known
         return resolved
 
+    def search_stocks(self, query: str, limit: int = 12) -> List[Dict[str, object]]:
+        """Search TW & US stocks/ETFs by ticker or name. Subclasses may query live market directories."""
+        q = (query or "").strip()
+        if not q:
+            return []
+        q_upper = q.upper()
+        q_lower = q.lower()
+        q_clean = q_upper.replace(".TWO", "").replace(".TW", "")
+        hits: List[Tuple[int, Dict[str, object]]] = []
+        us_etfs = {"QQQ", "VOO", "VTI", "VT", "SPY", "IVV", "SOXX", "SMH", "SOXQ", "SCHD", "TLT"}
+        for sym, name in KNOWN_COMPANY_NAMES.items():
+            sym_u = sym.upper()
+            name_l = name.lower()
+            if sym_u == q_clean or sym_u == q_upper:
+                rank = 0
+            elif name_l == q_lower:
+                rank = 1
+            elif sym_u.startswith(q_clean) or name_l.startswith(q_lower):
+                rank = 2
+            elif q_clean in sym_u or q_lower in name_l:
+                rank = 3
+            else:
+                continue
+            mkt = "TW" if is_tw_symbol(sym_u) else "US"
+            is_etf = sym_u.startswith("00") if mkt == "TW" else (sym_u in us_etfs)
+            hits.append(
+                (
+                    rank,
+                    {
+                        "symbol": sym_u,
+                        "name": name,
+                        "market": mkt,
+                        "is_etf": is_etf,
+                        "exchange": "TWSE/TPEX" if mkt == "TW" else "US",
+                    },
+                )
+            )
+        hits.sort(key=lambda x: (x[0], len(str(x[1]["symbol"])), str(x[1]["symbol"])))
+        return [item for _, item in hits[: max(1, min(limit, 30))]]
+
     def get_fx_rate_for_date(self, db: Session, target_date: date) -> float:
         """Return USD/TWD exchange rate on target_date (or nearest prior trading day)."""
         _, fx_series = self.get_historical_closes(db, [], target_date - timedelta(days=7), target_date)
@@ -378,6 +418,261 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         self._hist_sync_ts: Dict[Tuple[str, date], Tuple[float, bool]] = {}
         self._tw_fallback = TwseTpexFallbackProvider()
         self._yf_lock = threading.Lock()
+        # Full TW listed + OTC directory cache: (loaded_ts, list_of_items, succeeded)
+        self._tw_catalog_cache: Optional[Tuple[float, List[Dict[str, object]], bool]] = None
+        self._tw_catalog_lock = threading.Lock()
+        # Remote yf.Search cache: normalized_query -> (ts, list_of_items)
+        self._yf_search_cache: Dict[str, Tuple[float, List[Dict[str, object]]]] = {}
+        self._yf_search_lock = threading.Lock()
+
+    def _get_tw_catalog(self) -> List[Dict[str, object]]:
+        """Lazily load and cache all TWSE (listed) & TPEX (OTC) stock/ETF symbols and names."""
+        now = time.time()
+        cached = self._tw_catalog_cache
+        if cached is not None:
+            ts, items, ok = cached
+            ttl = 86400.0 if ok else 300.0
+            if (now - ts) < ttl:
+                return items
+
+        with self._tw_catalog_lock:
+            cached = self._tw_catalog_cache
+            if cached is not None:
+                ts, items, ok = cached
+                ttl = 86400.0 if ok else 300.0
+                if (now - ts) < ttl:
+                    return items
+
+            catalog_map: Dict[str, Dict[str, object]] = {}
+            fetched_any = False
+            ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+            headers = {"User-Agent": "Mozilla/5.0"}
+
+            try:
+                with httpx.Client(timeout=6.0, verify=ca_bundle, headers=headers) as client:
+                    # 1. TWSE Listed stocks & ETFs
+                    try:
+                        r_twse = client.get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_AVG_ALL")
+                        if r_twse.status_code == 200:
+                            rows = r_twse.json()
+                            if isinstance(rows, list):
+                                for row in rows:
+                                    code = str(row.get("Code") or "").strip().upper()
+                                    name = str(row.get("Name") or "").strip()
+                                    # Skip warrants (6-digit codes starting with 03-08 or 7xxxxx) to keep search clean
+                                    if len(code) >= 6 and not code.startswith("00") and code[:2] in {"03", "04", "05", "06", "07", "08", "70", "71", "72", "73"}:
+                                        continue
+                                    if code and name:
+                                        catalog_map[code] = {
+                                            "symbol": code,
+                                            "name": name,
+                                            "market": "TW",
+                                            "is_etf": code.startswith("00"),
+                                            "exchange": "TWSE",
+                                        }
+                                fetched_any = fetched_any or bool(rows)
+                    except Exception as exc:
+                        logger.debug("TWSE catalog fetch failed: %s", exc)
+
+                    # 2. TPEX OTC stocks & ETFs
+                    try:
+                        r_tpex = client.get("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes")
+                        if r_tpex.status_code == 200:
+                            rows = r_tpex.json()
+                            if isinstance(rows, list):
+                                for row in rows:
+                                    code = str(row.get("SecuritiesCompanyCode") or "").strip().upper()
+                                    name = str(row.get("CompanyName") or "").strip()
+                                    if len(code) >= 6 and not code.startswith("00") and code[:2] in {"03", "04", "05", "06", "07", "08", "70", "71", "72", "73"}:
+                                        continue
+                                    if code and name and code not in catalog_map:
+                                        catalog_map[code] = {
+                                            "symbol": code,
+                                            "name": name,
+                                            "market": "TW",
+                                            "is_etf": code.startswith("00"),
+                                            "exchange": "TPEX",
+                                        }
+                                fetched_any = fetched_any or bool(rows)
+                    except Exception as exc:
+                        logger.debug("TPEX catalog fetch failed: %s", exc)
+            except Exception as exc:
+                logger.debug("TW catalog HTTP client init failed: %s", exc)
+
+            # Always ensure KNOWN_COMPANY_NAMES TW entries exist as fallback
+            for sym, name in KNOWN_COMPANY_NAMES.items():
+                sym_u = sym.upper()
+                if is_tw_symbol(sym_u) and sym_u not in catalog_map:
+                    catalog_map[sym_u] = {
+                        "symbol": sym_u,
+                        "name": name,
+                        "market": "TW",
+                        "is_etf": sym_u.startswith("00"),
+                        "exchange": "TWSE/TPEX",
+                    }
+
+            items = list(catalog_map.values())
+            self._tw_catalog_cache = (time.time(), items, fetched_any)
+            return items
+
+    def _search_yfinance(self, query: str, limit: int = 10) -> List[Dict[str, object]]:
+        q_key = query.strip().lower()
+        if not q_key:
+            return []
+        now = time.time()
+        with self._yf_search_lock:
+            hit = self._yf_search_cache.get(q_key)
+            if hit is not None and (now - hit[0]) < 600.0:
+                return hit[1]
+
+        results: List[Dict[str, object]] = []
+        us_exchanges = {"NMS", "NYQ", "NGM", "NCM", "PCX", "ASE", "BTS", "BATS", "NASDAQ", "NYSE", "ARCA"}
+        try:
+            search_cls = getattr(yf, "Search", None)
+            if search_cls is not None:
+                s = search_cls(query, max_results=max(limit, 10))
+                quotes = getattr(s, "quotes", None) or []
+                for item in quotes:
+                    if not isinstance(item, dict):
+                        continue
+                    raw_sym = str(item.get("symbol") or "").strip().upper()
+                    if not raw_sym:
+                        continue
+                    qtype = str(item.get("quoteType") or "").upper()
+                    if qtype and qtype not in ("EQUITY", "ETF", "INDEX", "MUTUALFUND"):
+                        continue
+                    exch = str(item.get("exchange") or "").upper()
+                    name = str(item.get("shortname") or item.get("longname") or raw_sym).strip()
+
+                    if raw_sym.endswith(".TW") or raw_sym.endswith(".TWO"):
+                        clean_sym = raw_sym.replace(".TWO", "").replace(".TW", "")
+                        tw_known = resolve_known_company_name(clean_sym)
+                        results.append(
+                            {
+                                "symbol": clean_sym,
+                                "name": tw_known or name,
+                                "market": "TW",
+                                "is_etf": clean_sym.startswith("00") or qtype == "ETF",
+                                "exchange": "TPEX" if raw_sym.endswith(".TWO") else "TWSE",
+                            }
+                        )
+                    elif raw_sym.startswith("^") or exch in us_exchanges or (
+                        "." not in raw_sym and raw_sym.replace("-", "").isalpha()
+                    ):
+                        results.append(
+                            {
+                                "symbol": raw_sym,
+                                "name": resolve_known_company_name(raw_sym) or name,
+                                "market": "TW" if raw_sym == "^TWII" else "US",
+                                "is_etf": qtype == "ETF",
+                                "exchange": exch or "US",
+                            }
+                        )
+        except Exception as exc:
+            logger.debug("yfinance Search failed for %s: %s", query, exc)
+
+        with self._yf_search_lock:
+            if len(self._yf_search_cache) > 256:
+                self._yf_search_cache.clear()
+            self._yf_search_cache[q_key] = (time.time(), results)
+        return results
+
+    def search_stocks(self, query: str, limit: int = 12) -> List[Dict[str, object]]:
+        raw_q = (query or "").strip()
+        if not raw_q:
+            return []
+        max_items = max(1, min(limit, 30))
+
+        # Support queries like "2330 台積電" or "台積電 2330" by extracting primary token
+        tokens = raw_q.split()
+        search_terms = [raw_q]
+        if len(tokens) >= 2:
+            search_terms.extend(tokens)
+
+        q_upper = raw_q.upper()
+        q_lower = raw_q.lower()
+        q_clean = q_upper.replace(".TWO", "").replace(".TW", "")
+        has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in raw_q)
+        looks_tw_code = bool(re.match(r"^\d{4,6}[A-Za-z]?$", q_clean))
+
+        merged: Dict[Tuple[str, str], Tuple[int, Dict[str, object]]] = {}
+
+        def _add(item: Dict[str, object], bonus: int = 0) -> None:
+            sym = str(item.get("symbol") or "").strip().upper()
+            mkt = str(item.get("market") or "TW").upper()
+            name = str(item.get("name") or sym).strip()
+            if not sym or mkt not in ("TW", "US"):
+                return
+            sym_clean = sym.replace(".TWO", "").replace(".TW", "")
+            name_l = name.lower()
+            rank = 10
+            for term in search_terms:
+                tu = term.upper().replace(".TWO", "").replace(".TW", "")
+                tl = term.lower()
+                if sym_clean == tu or sym == term.upper():
+                    rank = min(rank, 0)
+                elif name_l == tl:
+                    rank = min(rank, 1)
+                elif sym_clean.startswith(tu):
+                    rank = min(rank, 2)
+                elif name_l.startswith(tl):
+                    rank = min(rank, 3)
+                elif tu in sym_clean or tl in name_l:
+                    rank = min(rank, 4)
+            rank += bonus
+            key = (sym, mkt)
+            prev = merged.get(key)
+            if prev is None or rank < prev[0]:
+                merged[key] = (rank, item)
+
+        # 1. Built-in known list (instant, includes popular TW/US stocks & ETFs)
+        for item in super().search_stocks(raw_q, limit=max_items):
+            _add(item, bonus=0)
+
+        # 2. Full TWSE + TPEX catalog (covers all ~2,000+ TW listed & OTC stocks/ETFs)
+        if has_cjk or looks_tw_code or q_clean[:1].isdigit():
+            for item in self._get_tw_catalog():
+                sym_u = str(item["symbol"]).upper()
+                name_l = str(item["name"]).lower()
+                if (
+                    q_clean in sym_u
+                    or q_lower in name_l
+                    or any(
+                        (t.upper().replace(".TWO", "").replace(".TW", "") in sym_u)
+                        or (t.lower() in name_l)
+                        for t in tokens
+                        if len(t) >= 2 or t.isdigit()
+                    )
+                ):
+                    _add(item, bonus=0)
+
+            # Direct MIS lookup if user typed an exact TW code not found in catalog (e.g. brand-new IPO/ETF)
+            if looks_tw_code and (q_clean, "TW") not in merged:
+                mis_names = self._tw_fallback.fetch_tw_names([q_clean])
+                if q_clean in mis_names:
+                    _add(
+                        {
+                            "symbol": q_clean,
+                            "name": mis_names[q_clean],
+                            "market": "TW",
+                            "is_etf": q_clean.startswith("00"),
+                            "exchange": "TWSE/TPEX",
+                        },
+                        bonus=0,
+                    )
+
+        # 3. Remote Yahoo Finance search for US stocks/ETFs/indices or if TW catalog yielded few hits
+        need_yf = (not has_cjk and not looks_tw_code) or len(merged) < 3
+        if need_yf and not os.environ.get("PYTEST_CURRENT_TEST"):
+            yf_query = tokens[0] if (len(tokens) >= 2 and re.match(r"^[0-9A-Za-z.\-^]+$", tokens[0])) else raw_q
+            for idx, item in enumerate(self._search_yfinance(yf_query, limit=max_items)):
+                _add(item, bonus=1 if idx >= 3 else 0)
+
+        ranked = sorted(
+            merged.values(),
+            key=lambda x: (x[0], len(str(x[1]["symbol"])), str(x[1]["symbol"])),
+        )
+        return [item for _, item in ranked[:max_items]]
 
     def _resolve_company_name_yf(self, sym: str, ticker: yf.Ticker) -> str:
         known = resolve_known_company_name(sym)

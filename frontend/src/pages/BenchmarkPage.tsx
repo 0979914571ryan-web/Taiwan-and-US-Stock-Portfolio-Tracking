@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Area,
@@ -28,6 +28,7 @@ import {
   Wallet,
 } from 'lucide-react'
 import { api } from '../api/client'
+import type { StockSearchItem } from '../types/api'
 import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useChartPreference } from '../hooks/useChartPreference'
@@ -79,7 +80,30 @@ export const BenchmarkPage: React.FC = () => {
     isNonEmptyString
   )
   const [customInput, setCustomInput] = useState('')
+  const [benchSuggestions, setBenchSuggestions] = useState<StockSearchItem[]>([])
+  const [showBenchSuggestions, setShowBenchSuggestions] = useState(false)
   const [range, setRange] = useChartPreference<RangeKey>('benchmark_range', '6M', isRangeKey)
+
+  useEffect(() => {
+    const q = customInput.trim()
+    if (!q) {
+      setBenchSuggestions([])
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const items = await api.searchStocks(q, 8)
+        if (!cancelled) setBenchSuggestions(items)
+      } catch {
+        if (!cancelled) setBenchSuggestions([])
+      }
+    }, 200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [customInput])
   const [chartMode, setChartMode] = useChartPreference<ChartMode>(
     'benchmark_chart_mode',
     'return',
@@ -127,8 +151,10 @@ export const BenchmarkPage: React.FC = () => {
 
   const applyCustom = (e: React.FormEvent) => {
     e.preventDefault()
-    if (customInput.trim()) {
-      setSymbol(customInput.trim().toUpperCase())
+    const trimmed = customInput.trim()
+    if (trimmed) {
+      setShowBenchSuggestions(false)
+      setSymbol(trimmed)
     }
   }
 
@@ -193,10 +219,42 @@ export const BenchmarkPage: React.FC = () => {
             <input
               type="text"
               value={customInput}
-              onChange={(e) => setCustomInput(e.target.value)}
-              placeholder="自訂代號 (如 QQQ, 006208.TW)"
-              className="w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs uppercase"
+              onFocus={() => setShowBenchSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowBenchSuggestions(false), 150)}
+              onChange={(e) => {
+                setCustomInput(e.target.value)
+                setShowBenchSuggestions(true)
+              }}
+              placeholder="自訂代號或名稱 (如 QQQ, 0050, 台積電)"
+              className="w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs"
             />
+            {showBenchSuggestions && benchSuggestions.length > 0 && (
+              <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+                {benchSuggestions.map((s) => (
+                  <button
+                    key={`${s.symbol}-${s.market}`}
+                    type="button"
+                    onMouseDown={() => {
+                      const nextSym = s.market === 'TW' && !s.symbol.startsWith('^') ? s.symbol : s.symbol
+                      setCustomInput(s.name && s.name !== s.symbol ? `${s.symbol} ${s.name}` : s.symbol)
+                      setSymbol(nextSym)
+                      setShowBenchSuggestions(false)
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                  >
+                    <span className="truncate pr-2">
+                      <strong className="font-semibold">{s.symbol}</strong>{' '}
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {s.name !== s.symbol ? s.name : ''}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[10px] text-slate-400">
+                      {s.market} {s.is_etf ? '· ETF' : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <button
             type="submit"

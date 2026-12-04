@@ -745,3 +745,11 @@ class AITestResponse(BaseModel):
     provider: str
     model: str
     message: str
+
+
+class StockSearchItem(BaseModel):
+    symbol: str
+    name: str
+    market: Literal["TW", "US"]
+    is_etf: bool = False
+    exchange: Optional[str] = None
