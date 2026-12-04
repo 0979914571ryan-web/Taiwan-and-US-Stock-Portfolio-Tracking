@@ -36,17 +36,13 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   }, [holding, onClose])
 
   if (!holding) return null
+  const isUsHolding = holding.market === 'US' || holding.currency === 'USD'
   const totalCostOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
-  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
-  const nativeInterest =
-    holding.accrued_interest_twd /
-    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
-  const nativeSellFee =
-    (holding.est_sell_fee_twd ?? 0) /
-    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
-  const nativeSellTax =
-    (holding.est_sell_tax_twd ?? 0) /
-    (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
+  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : usdTwdRate > 0 ? usdTwdRate : 1
+  const origDivisor = isUsHolding ? fxRate : 1
+  const nativeInterest = holding.accrued_interest_twd / origDivisor
+  const nativeSellFee = (holding.est_sell_fee_twd ?? 0) / origDivisor
+  const nativeSellTax = (holding.est_sell_tax_twd ?? 0) / origDivisor
   const nativeUnrealizedPnl =
     holding.market_value_orig -
     totalCostOrig -
@@ -55,10 +51,7 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
     (holding.position_type === 'MARGIN' ? nativeInterest : 0)
   const nativeInvested =
     totalCostOrig -
-    (holding.position_type === 'MARGIN'
-      ? holding.margin_loan_twd /
-        (nativeCurrency && holding.currency === 'USD' ? fxRate : 1)
-      : 0)
+    (holding.position_type === 'MARGIN' ? holding.margin_loan_twd / origDivisor : 0)
   const nativeReturnPct =
     nativeInvested > 0 ? (nativeUnrealizedPnl / nativeInvested) * 100 : 0
   const displayCurrencyLabel = nativeCurrency ? holding.currency : displayCurrency
@@ -139,17 +132,28 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                未實現損益（淨利潤）
+                {isUsHolding ? '未實現損益（台幣 / 美金）' : '未實現損益（淨利潤）'}
               </div>
-              <div
-                className={`mt-1 text-base font-bold tabular-nums ${pnlText(
-                  nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
-                )}`}
-              >
-                {nativeCurrency
-                  ? `${formatSignedMoney(nativeUnrealizedPnl, holding.currency)} (${formatPct(nativeReturnPct)})`
-                  : `${formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)} (${formatPct(holding.unrealized_return_pct)})`}
-              </div>
+              {isUsHolding ? (
+                <div className="mt-1 space-y-0.5 tabular-nums">
+                  <div className={`text-sm font-bold leading-snug ${pnlText(holding.unrealized_pnl_twd)}`}>
+                    {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                  </div>
+                  <div className={`text-xs font-semibold leading-snug ${pnlText(nativeUnrealizedPnl)}`}>
+                    {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`mt-1 text-base font-bold tabular-nums ${pnlText(
+                    nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
+                  )}`}
+                >
+                  {nativeCurrency
+                    ? `${formatSignedMoney(nativeUnrealizedPnl, holding.currency)} (${formatPct(nativeReturnPct)})`
+                    : `${formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)} (${formatPct(holding.unrealized_return_pct)})`}
+                </div>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">累計未實現利息</div>
@@ -197,22 +201,35 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
                 </div>
               )}
               <div>
-                <div className="text-slate-500 dark:text-slate-400">未實現損益（淨利潤）</div>
-                <div
-                  className={`font-semibold ${pnlText(
-                    nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
-                  )}`}
-                >
-                  = {nativeCurrency
-                    ? formatSignedMoney(nativeUnrealizedPnl, holding.currency)
-                    : formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)}
+                <div className="text-slate-500 dark:text-slate-400">
+                  {isUsHolding ? '未實現損益（台幣 / 美金）' : '未實現損益（淨利潤）'}
                 </div>
+                {isUsHolding ? (
+                  <div className="space-y-0.5">
+                    <div className={`font-semibold ${pnlText(holding.unrealized_pnl_twd)}`}>
+                      = {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                    </div>
+                    <div className={`font-semibold ${pnlText(nativeUnrealizedPnl)}`}>
+                      = {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`font-semibold ${pnlText(
+                      nativeCurrency ? nativeUnrealizedPnl : holding.unrealized_pnl_twd
+                    )}`}
+                  >
+                    = {nativeCurrency
+                      ? formatSignedMoney(nativeUnrealizedPnl, holding.currency)
+                      : formatVal(holding.unrealized_pnl_twd, usdTwdRate, true)}
+                  </div>
+                )}
               </div>
             </div>
             <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-              {nativeCurrency
-                ? '美股賣出費用與融資利息依目前匯率換算；淨利潤按原幣估算，尚未實際賣出。'
-                : '美股市值與成本已按匯率換算為台幣；這是依目前報價估算的淨利潤，尚未實際賣出。'}
+              {isUsHolding
+                ? '美股同時顯示台幣（含匯差，依買進成交匯率與即時匯率計算）與美金原幣未實現損益；賣出費用與融資利息依目前匯率換算，尚未實際賣出。'
+                : '這是依目前報價估算的淨利潤，尚未實際賣出。'}
             </p>
           </section>
 
