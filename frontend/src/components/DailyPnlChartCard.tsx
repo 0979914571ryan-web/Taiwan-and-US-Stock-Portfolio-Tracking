@@ -22,7 +22,6 @@ const RANGES = ['1M', '3M', '6M', 'YTD', '1Y', 'ALL'] as const
 type RangeKey = (typeof RANGES)[number]
 const isRangeKey = (v: unknown): v is RangeKey =>
   typeof v === 'string' && (RANGES as readonly string[]).includes(v)
-const isBasis = (v: unknown): v is 'mv' | 'equity' => v === 'mv' || v === 'equity'
 const isMetric = (v: unknown): v is 'amount' | 'pct' => v === 'amount' || v === 'pct'
 
 interface DailyPnlChartCardProps {
@@ -40,7 +39,6 @@ interface DailyBarDatum {
   returnPct: number
   cumPnlTwd: number
   totalMvTwd: number
-  netAssetsTwd: number
   metricValue: number
 }
 
@@ -62,7 +60,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
   } = usePreferences()
 
   const [range, setRange] = useChartPreference<RangeKey>('daily_pnl_range', '6M', isRangeKey)
-  const [basis, setBasis] = useChartPreference<'mv' | 'equity'>('daily_pnl_basis', 'mv', isBasis)
   const [metric, setMetric] = useChartPreference<'amount' | 'pct'>(
     'daily_pnl_metric',
     'amount',
@@ -92,17 +89,13 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     const rows: DailyBarDatum[] = pts.map((pt, idx) => {
       const isLast = idx === pts.length - 1
       const pnlTwd =
-        basis === 'mv'
-          ? isLast && liveDayChangeTwd !== undefined
-            ? liveDayChangeTwd
-            : (pt.daily_mv_pnl_twd ?? pt.daily_paper_pnl_twd ?? pt.daily_pnl_twd ?? 0)
-          : (pt.daily_pnl_twd ?? 0)
+        isLast && liveDayChangeTwd !== undefined
+          ? liveDayChangeTwd
+          : (pt.daily_mv_pnl_twd ?? pt.daily_paper_pnl_twd ?? pt.daily_pnl_twd ?? 0)
       const returnPct =
-        basis === 'mv'
-          ? isLast && liveDayChangePct !== undefined
-            ? liveDayChangePct
-            : (pt.daily_mv_return_pct ?? pt.daily_paper_return_pct ?? pt.daily_return_pct ?? 0)
-          : (pt.daily_return_pct ?? 0)
+        isLast && liveDayChangePct !== undefined
+          ? liveDayChangePct
+          : (pt.daily_mv_return_pct ?? pt.daily_paper_return_pct ?? pt.daily_return_pct ?? 0)
       const totalMvTwd =
         isLast && liveTotalMvTwd !== undefined ? liveTotalMvTwd : pt.total_market_value_twd
 
@@ -116,7 +109,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
         returnPct,
         cumPnlTwd: runningCum,
         totalMvTwd,
-        netAssetsTwd: pt.net_assets_twd,
         metricValue: metric === 'amount' ? pnlDisplay : returnPct,
       }
     })
@@ -125,7 +117,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
       chartData: rows,
       totalPnlTwd: runningCum,
     }
-  }, [history, basis, metric, fxRate, convertVal, liveDayChangeTwd, liveDayChangePct, liveTotalMvTwd])
+  }, [history, metric, fxRate, convertVal, liveDayChangeTwd, liveDayChangePct, liveTotalMvTwd])
 
   return (
     <div className="card p-4 sm:p-5">
@@ -135,26 +127,6 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
           <div className="flex items-center gap-2 mr-1">
             <BarChart3 className="h-4 w-4 text-blue-500" />
             <h2 className="text-base font-bold">每日損益</h2>
-          </div>
-
-          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
-            {[
-              { key: 'mv', label: '帳面市值' },
-              { key: 'equity', label: '淨資產' },
-            ].map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                onClick={() => setBasis(b.key as 'mv' | 'equity')}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
-                  basis === b.key
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {b.label}
-              </button>
-            ))}
           </div>
 
           <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
@@ -252,17 +224,13 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
                         {row.date}
                       </div>
                       <div className="flex items-center justify-between gap-4">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {basis === 'mv' ? '當日帳面漲跌' : '當日淨值損益'}
-                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">當日帳面漲跌</span>
                         <span className={`font-bold tabular-nums ${pnlText(row.pnlTwd)}`}>
                           {fmt(row.pnlTwd, true)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {basis === 'mv' ? '當日漲跌幅（市值）' : '當日漲跌幅（淨資產）'}
-                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">當日漲跌幅</span>
                         <span className={`font-semibold tabular-nums ${pnlText(row.returnPct)}`}>
                           {formatPct(row.returnPct)}
                         </span>
@@ -274,11 +242,9 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {basis === 'mv' ? '當日持倉市值' : '當日淨資產'}
-                        </span>
+                        <span className="text-slate-500 dark:text-slate-400">當日持倉市值</span>
                         <span className="font-medium tabular-nums text-slate-700 dark:text-slate-200">
-                          {fmt(basis === 'mv' ? row.totalMvTwd : row.netAssetsTwd)}
+                          {fmt(row.totalMvTwd)}
                         </span>
                       </div>
                     </div>
@@ -309,9 +275,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
       </div>
 
       <p className="mt-2.5 text-[11px] text-slate-400">
-        {basis === 'mv'
-          ? '依收盤持倉市值計算每日帳面漲跌損益（與「今日損益」計算方式相同）'
-          : '依每日真實淨資產變動計算（已扣當日本金淨進出、手續費、證交稅與每日融資／質押利息，含槓桿放大效果與美股匯差）'}
+        依收盤持倉市值計算每日帳面漲跌損益（與「今日損益」計算方式相同）
         {displayCurrency === 'USD' ? '，以最新匯率換算為 USD 顯示' : ''}。
       </p>
     </div>
