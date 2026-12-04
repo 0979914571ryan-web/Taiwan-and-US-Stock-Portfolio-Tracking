@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -121,12 +121,11 @@ export const BenchmarkPage: React.FC = () => {
     queryKey: ['portfolio-benchmark', symbol, range],
     queryFn: () => api.getBenchmark(symbol, range, false),
     staleTime: 60 * 1000,
-    placeholderData: keepPreviousData,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
 
-  const isChartLoading = isLoading && !rawData
+  const isChartLoading = isLoading
   const data = rawData
   const benchmarkNotFound =
     error instanceof Error &&
