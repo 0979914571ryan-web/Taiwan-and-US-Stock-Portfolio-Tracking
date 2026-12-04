@@ -155,7 +155,7 @@ export const HoldingsPage: React.FC = () => {
                   <th className="px-4 py-3 text-left font-medium">部位與擔保狀態</th>
                   <th className="px-4 py-3 text-right font-medium">總股數 / 可用</th>
                   <th className="px-4 py-3 text-right font-medium" title="不含買進手續費">
-                    FIFO 均價 ({nativeCurrency ? '原幣' : displayCurrency})
+                    {nativeCurrency ? '均價' : `均價 (${displayCurrency})`}
                   </th>
                   <th className="px-4 py-3 text-right font-medium">現價 (原幣)</th>
                   <th className="px-4 py-3 text-right font-medium">
@@ -386,7 +386,7 @@ export const HoldingsPage: React.FC = () => {
                   </div>
                   <div>
                     <div className="text-slate-400 text-[11px]">
-                      現價 / 均價({nativeCurrency ? '原幣' : displayCurrency})
+                      現價 / {nativeCurrency ? '均價' : `均價(${displayCurrency})`}
                     </div>
                     <div className="font-medium">
                       {formatMoney(h.current_price, h.currency, 2)} /{' '}

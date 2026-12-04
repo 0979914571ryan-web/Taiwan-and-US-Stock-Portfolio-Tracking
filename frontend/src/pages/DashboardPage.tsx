@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Area,
   AreaChart,
@@ -88,6 +88,7 @@ export const DashboardPage: React.FC = () => {
     queryKey: ['portfolio-history', historyRange],
     queryFn: () => api.getHistory(historyRange),
     staleTime: 60 * 1000,
+    placeholderData: keepPreviousData,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
@@ -100,12 +101,13 @@ export const DashboardPage: React.FC = () => {
     queryKey: ['realized-stats', statsGranularity],
     queryFn: () => api.getRealizedStats(statsGranularity),
     staleTime: 60 * 1000,
+    placeholderData: keepPreviousData,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
 
-  const isHistoryChartLoading = historyLoading
-  const isRealizedChartLoading = realizedLoading
+  const isHistoryChartLoading = historyLoading && !history
+  const isRealizedChartLoading = realizedLoading && !realizedStats
   const fx = summary?.usd_twd_rate ?? 32.0
   const historyChartData = useMemo(
     () =>

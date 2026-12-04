@@ -1,7 +1,16 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, getActAsUserId, setActAsUserId, setStoredToken } from '../api/client'
 import type { AuthStatus } from '../types/api'
+import {
+  clearCachedAuthStatus,
+  clearPersistedQueryCache,
+  getCacheScope,
+  hydrateQueryCache,
+  loadCachedAuthStatus,
+  saveCachedAuthStatus,
+  subscribeQueryCachePersistence,
+} from '../utils/queryCache'
 
 export interface ActingUser {
   id: number
@@ -57,9 +66,22 @@ const AuthContext = createContext<AuthContextValue>({
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const queryClient = useQueryClient()
-  const [status, setStatus] = useState<AuthStatus | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCachedAuth = useRef<AuthStatus | null | undefined>(undefined)
+  if (initialCachedAuth.current === undefined) {
+    initialCachedAuth.current = loadCachedAuthStatus()
+    if (initialCachedAuth.current?.authenticated) {
+      hydrateQueryCache(queryClient, getCacheScope(initialCachedAuth.current.user_id))
+    }
+  }
+  const [status, setStatus] = useState<AuthStatus | null>(initialCachedAuth.current ?? null)
+  const [loading, setLoading] = useState(!initialCachedAuth.current?.authenticated)
   const [actingUser, setActingUser] = useState<ActingUser | null>(() => loadActingUserMeta())
+  const scopeRef = useRef<string | null>(getCacheScope(status?.user_id))
+  scopeRef.current = status?.authenticated ? getCacheScope(status.user_id) : null
+
+  useEffect(() => {
+    return subscribeQueryCachePersistence(queryClient, () => scopeRef.current)
+  }, [queryClient])
 
   const clearActingState = useCallback(() => {
     setActAsUserId(null)
@@ -71,16 +93,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const s = await api.authStatus()
       setStatus(s)
+      saveCachedAuthStatus(s)
       if (!s.authenticated || !s.is_admin) {
         clearActingState()
       }
+      if (!s.authenticated) {
+        clearPersistedQueryCache()
+      } else {
+        hydrateQueryCache(queryClient, getCacheScope(s.user_id))
+      }
     } catch {
-      setStatus({ needs_setup: false, authenticated: false, username: null, is_admin: false })
-      clearActingState()
+      // Only kick out to login if we had no cached authenticated session
+      // or if the server explicitly rejected the token (handled by portfolio:unauthorized).
+      if (!initialCachedAuth.current?.authenticated) {
+        setStatus({ needs_setup: false, authenticated: false, username: null, is_admin: false })
+        clearCachedAuthStatus()
+        clearActingState()
+      }
     } finally {
       setLoading(false)
     }
-  }, [clearActingState])
+  }, [clearActingState, queryClient])
 
   useEffect(() => {
     refreshStatus()
@@ -91,6 +124,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const onUnauthorized = () => {
       clearActingState()
       setStoredToken(null)
+      clearCachedAuthStatus()
+      clearPersistedQueryCache()
       queryClient.clear()
       setStatus((prev) =>
         prev?.authenticated
@@ -106,42 +141,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearActingState()
     const res = await api.login(username, password)
     setStoredToken(res.access_token)
+    clearPersistedQueryCache()
     queryClient.clear()
-    setStatus({
+    const nextStatus: AuthStatus = {
       needs_setup: false,
       authenticated: true,
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
-    })
+    }
+    saveCachedAuthStatus(nextStatus)
+    setStatus(nextStatus)
   }
 
   const register = async (username: string, password: string) => {
     clearActingState()
     const res = await api.register(username, password)
     setStoredToken(res.access_token)
+    clearPersistedQueryCache()
     queryClient.clear()
-    setStatus({
+    const nextStatus: AuthStatus = {
       needs_setup: false,
       authenticated: true,
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
-    })
+    }
+    saveCachedAuthStatus(nextStatus)
+    setStatus(nextStatus)
   }
 
   const setup = async (username: string, password: string) => {
     clearActingState()
     const res = await api.setup(username, password)
     setStoredToken(res.access_token)
+    clearPersistedQueryCache()
     queryClient.clear()
-    setStatus({
+    const nextStatus: AuthStatus = {
       needs_setup: false,
       authenticated: true,
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
-    })
+    }
+    saveCachedAuthStatus(nextStatus)
+    setStatus(nextStatus)
   }
 
   const logout = async () => {
@@ -150,6 +194,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       clearActingState()
       setStoredToken(null)
+      clearCachedAuthStatus()
+      clearPersistedQueryCache()
       queryClient.clear()
       setStatus({ needs_setup: false, authenticated: false, username: null, is_admin: false })
     }
@@ -168,6 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       queryClient.removeQueries({
         predicate: (q) => q.queryKey[0] !== 'admin-users',
       })
+      hydrateQueryCache(queryClient, getCacheScope(status?.user_id))
     },
     [status?.user_id, clearActingState, queryClient]
   )

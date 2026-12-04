@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   Bar,
   BarChart,
@@ -73,11 +73,12 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     queryKey: ['portfolio-history', range],
     queryFn: () => api.getHistory(range),
     staleTime: 60 * 1000,
+    placeholderData: keepPreviousData,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
 
-  const isChartLoading = isLoading
+  const isChartLoading = isLoading && !history
 
   const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
   const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'

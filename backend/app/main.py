@@ -6,6 +6,7 @@ from datetime import date
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import inspect, text
 
 from app.auth import hash_password
@@ -304,6 +305,8 @@ _cors_allow_credentials = True
 if "*" in _cors_origins:
     logger.warning("CORS_ORIGINS contains '*'; disabling allow_credentials for security.")
     _cors_allow_credentials = False
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.add_middleware(
     CORSMiddleware,

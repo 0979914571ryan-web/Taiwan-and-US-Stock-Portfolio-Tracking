@@ -55,7 +55,10 @@ _AUTO_DIV_SYNC_TTL = 600.0  # 10 minutes per user
 _FULL_HISTORY_CACHE: Dict[Tuple[int, str], Tuple[float, HistoryResponse, date, date]] = {}
 _FULL_HISTORY_CACHE_LOCK = threading.Lock()
 _FULL_HISTORY_USER_LOCKS: Dict[int, threading.Lock] = {}
-_FULL_HISTORY_TTL = 90.0
+_FULL_HISTORY_TTL = 180.0
+_BENCHMARK_CACHE: Dict[Tuple[int, str, str, date, date, int], Tuple[float, BenchmarkResponse]] = {}
+_BENCHMARK_CACHE_LOCK = threading.Lock()
+_BENCHMARK_CACHE_TTL = 180.0
 
 
 def _get_history_user_lock(user_id: int) -> threading.Lock:

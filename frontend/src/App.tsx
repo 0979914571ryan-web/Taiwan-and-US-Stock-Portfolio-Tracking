@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider, useAuth } from './context/AuthContext'
@@ -10,23 +10,44 @@ import { Layout } from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
-import { HoldingsPage } from './pages/HoldingsPage'
-import { TransactionsPage } from './pages/TransactionsPage'
-import { BenchmarkPage } from './pages/BenchmarkPage'
-import { LeveragePage } from './pages/LeveragePage'
-import { SettingsPage } from './pages/SettingsPage'
-import { AdminPage } from './pages/AdminPage'
+
+const HoldingsPage = lazy(() =>
+  import('./pages/HoldingsPage').then((m) => ({ default: m.HoldingsPage }))
+)
+const TransactionsPage = lazy(() =>
+  import('./pages/TransactionsPage').then((m) => ({ default: m.TransactionsPage }))
+)
+const BenchmarkPage = lazy(() =>
+  import('./pages/BenchmarkPage').then((m) => ({ default: m.BenchmarkPage }))
+)
+const LeveragePage = lazy(() =>
+  import('./pages/LeveragePage').then((m) => ({ default: m.LeveragePage }))
+)
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30 * 1000,
+      gcTime: 10 * 60 * 1000,
       retry: 1,
       refetchOnWindowFocus: true,
       refetchOnReconnect: true,
     },
   },
 })
+
+const PageFallback: React.FC = () => (
+  <div className="space-y-4 animate-pulse">
+    <div className="h-8 w-44 rounded-lg bg-slate-200 dark:bg-slate-800" />
+    <div className="h-72 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80" />
+  </div>
+)
 
 const AppRoutes: React.FC = () => {
   const { status, loading } = useAuth()
@@ -44,21 +65,23 @@ const AppRoutes: React.FC = () => {
   }
 
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route path="/" element={<DashboardPage />} />
-        <Route path="/holdings" element={<HoldingsPage />} />
-        <Route path="/transactions" element={<TransactionsPage />} />
-        <Route path="/leverage" element={<LeveragePage />} />
-        <Route path="/benchmark" element={<BenchmarkPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route
-          path="/admin"
-          element={status.is_admin ? <AdminPage /> : <Navigate to="/" replace />}
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <Suspense fallback={<PageFallback />}>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/holdings" element={<HoldingsPage />} />
+          <Route path="/transactions" element={<TransactionsPage />} />
+          <Route path="/leverage" element={<LeveragePage />} />
+          <Route path="/benchmark" element={<BenchmarkPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route
+            path="/admin"
+            element={status.is_admin ? <AdminPage /> : <Navigate to="/" replace />}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </Suspense>
   )
 }
 

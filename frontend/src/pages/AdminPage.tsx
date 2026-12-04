@@ -30,6 +30,24 @@ import { formatDateTime, formatPct } from '../utils/format'
 
 type RoleFilter = 'ALL' | 'ADMIN' | 'USER' | 'RISK'
 
+function formatBuildTime(iso: string): string {
+  try {
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleString('zh-TW', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    })
+  } catch {
+    return iso
+  }
+}
+
 export const AdminPage: React.FC = () => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -227,7 +245,7 @@ export const AdminPage: React.FC = () => {
           </p>
           <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
             <Clock3 className="h-3 w-3" />
-            上次更新時間：{formatDateTime(overview.generated_at)}
+            上次更新網頁版本時間：{formatBuildTime(__APP_BUILD_TIME__)}
           </p>
         </div>
 
