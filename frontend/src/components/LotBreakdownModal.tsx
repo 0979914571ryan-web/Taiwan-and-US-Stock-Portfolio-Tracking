@@ -60,6 +60,17 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
       ? formatMoney(nativeValue, holding.currency, 2)
       : formatVal(twdValue, usdTwdRate)
 
+  const usdBadge = (
+    <span className="inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide bg-indigo-500/15 text-indigo-600 dark:bg-indigo-400/20 dark:text-indigo-300">
+      USD
+    </span>
+  )
+  const twdBadge = (
+    <span className="inline-flex shrink-0 items-center justify-center rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300">
+      TWD
+    </span>
+  )
+
   return (
     <ModalPortal>
       <div
@@ -116,31 +127,63 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                FIFO 剩餘成本 ({displayCurrencyLabel})
+                {isUsHolding ? '總成本（美金 / 台幣）' : `總成本 (${displayCurrencyLabel})`}
               </div>
-              <div className="mt-1 text-base font-bold tabular-nums">
-                {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
-              </div>
+              {isUsHolding ? (
+                <div className="mt-1 space-y-1 tabular-nums">
+                  <div className="flex items-center gap-1.5 text-sm font-bold leading-snug">
+                    {usdBadge}
+                    <span>{formatMoney(totalCostOrig, 'USD', 2)}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold leading-snug text-slate-600 dark:text-slate-300">
+                    {twdBadge}
+                    <span>{formatMoney(holding.total_cost_twd, 'TWD', 0)}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1 text-base font-bold tabular-nums">
+                  {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
+                </div>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                即時市值 ({displayCurrencyLabel})
+                {isUsHolding ? '即時市值（美金 / 台幣）' : `即時市值 (${displayCurrencyLabel})`}
               </div>
-              <div className="mt-1 text-base font-bold tabular-nums">
-                {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
-              </div>
+              {isUsHolding ? (
+                <div className="mt-1 space-y-1 tabular-nums">
+                  <div className="flex items-center gap-1.5 text-sm font-bold leading-snug">
+                    {usdBadge}
+                    <span>{formatMoney(holding.market_value_orig, 'USD', 2)}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold leading-snug text-slate-600 dark:text-slate-300">
+                    {twdBadge}
+                    <span>{formatMoney(holding.market_value_twd, 'TWD', 0)}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1 text-base font-bold tabular-nums">
+                  {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
+                </div>
+              )}
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {isUsHolding ? '未實現損益（美金 / 台幣）' : '未實現損益（淨利潤）'}
               </div>
               {isUsHolding ? (
-                <div className="mt-1 space-y-0.5 tabular-nums">
-                  <div className={`text-sm font-bold leading-snug ${pnlText(nativeUnrealizedPnl)}`}>
-                    {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                <div className="mt-1 space-y-1 tabular-nums">
+                  <div className={`flex items-center gap-1.5 text-sm font-bold leading-snug ${pnlText(nativeUnrealizedPnl)}`}>
+                    {usdBadge}
+                    <span>
+                      {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                    </span>
                   </div>
-                  <div className={`text-xs font-semibold leading-snug ${pnlText(holding.unrealized_pnl_twd)}`}>
-                    {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                  <div className={`flex items-center gap-1.5 text-xs font-semibold leading-snug ${pnlText(holding.unrealized_pnl_twd)}`}>
+                    {twdBadge}
+                    <span>
+                      {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                    </span>
                   </div>
                 </div>
               ) : (
@@ -169,16 +212,46 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
             <h3 className="text-sm font-semibold">未實現損益（淨利潤）</h3>
             <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
               <div>
-                <div className="text-slate-500 dark:text-slate-400">即時市值</div>
-                <div className="font-medium">
-                  {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
+                <div className="text-slate-500 dark:text-slate-400">
+                  {isUsHolding ? '即時市值（美金 / 台幣）' : '即時市值'}
                 </div>
+                {isUsHolding ? (
+                  <div className="mt-0.5 space-y-1">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      {usdBadge}
+                      <span>{formatMoney(holding.market_value_orig, 'USD', 2)}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                      {twdBadge}
+                      <span>{formatMoney(holding.market_value_twd, 'TWD', 0)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="font-medium">
+                    {formatHoldingValue(holding.market_value_twd, holding.market_value_orig)}
+                  </div>
+                )}
               </div>
               <div>
-                <div className="text-slate-500 dark:text-slate-400">FIFO 剩餘成本（含買進手續費）</div>
-                <div className="font-medium">
-                  − {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
+                <div className="text-slate-500 dark:text-slate-400">
+                  {isUsHolding ? '總成本（含買進手續費）' : '總成本（含買進手續費）'}
                 </div>
+                {isUsHolding ? (
+                  <div className="mt-0.5 space-y-1">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      {usdBadge}
+                      <span>− {formatMoney(totalCostOrig, 'USD', 2)}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                      {twdBadge}
+                      <span>− {formatMoney(holding.total_cost_twd, 'TWD', 0)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="font-medium">
+                    − {formatHoldingValue(holding.total_cost_twd, totalCostOrig)}
+                  </div>
+                )}
               </div>
               <div>
                 <div className="text-slate-500 dark:text-slate-400">預估賣出手續費</div>
@@ -205,12 +278,18 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
                   {isUsHolding ? '未實現損益（美金 / 台幣）' : '未實現損益（淨利潤）'}
                 </div>
                 {isUsHolding ? (
-                  <div className="space-y-0.5">
-                    <div className={`font-semibold ${pnlText(nativeUnrealizedPnl)}`}>
-                      = {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                  <div className="mt-0.5 space-y-1">
+                    <div className={`flex items-center gap-1.5 font-semibold ${pnlText(nativeUnrealizedPnl)}`}>
+                      {usdBadge}
+                      <span>
+                        = {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                      </span>
                     </div>
-                    <div className={`font-semibold ${pnlText(holding.unrealized_pnl_twd)}`}>
-                      = {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                    <div className={`flex items-center gap-1.5 font-semibold ${pnlText(holding.unrealized_pnl_twd)}`}>
+                      {twdBadge}
+                      <span>
+                        = {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
+                      </span>
                     </div>
                   </div>
                 ) : (
