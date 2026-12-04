@@ -552,7 +552,7 @@ def get_benchmark_comparison(
             detail=f"找不到此股票或查無可用基準資料：{normalized_symbol}",
         )
     sym_upper = normalized_symbol
-    is_tw_bench = (sym_upper == "^TWII") or is_tw_symbol(sym_upper)
+    is_tw_bench = (sym_upper in ("^TWII", "^TWOII")) or is_tw_symbol(sym_upper)
 
     # Convert USD-denominated benchmarks (^GSPC, ^SOX, ^IXIC, QQQ, VOO, SPY, etc.) into TWD
     # using historical USD/TWD FX so Shadow Portfolio compares apples-to-apples against TWD net assets.

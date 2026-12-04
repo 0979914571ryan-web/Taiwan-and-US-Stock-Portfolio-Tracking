@@ -626,6 +626,54 @@ def test_benchmark_1m_and_3m_identical_when_only_empty_cash_precedes_same_trades
     assert comp_1m.information_ratio == comp_3m.information_ratio
 
 
+def test_resolve_yf_ticker_preserves_index_and_fx_symbols(monkeypatch):
+    """Index (^TWII, ^GSPC) and FX (=X) tickers must never get .TW/.TWO suffixes, and ^TWII maps to tse_t00.tw."""
+    from types import SimpleNamespace
+    import app.services.market_data as md_mod
+    from app.services.market_data import TwseTpexFallbackProvider, YFinanceMarketDataProvider
+
+    provider = YFinanceMarketDataProvider(ttl_seconds=60)
+    assert provider.resolve_yf_ticker("^TWII", "TW") == ["^TWII"]
+    assert provider.resolve_yf_ticker("^TWOII", "TW") == ["^TWOII"]
+    assert provider.resolve_yf_ticker("USDTWD=X", "TW") == ["USDTWD=X"]
+    assert provider.resolve_yf_ticker("2330", "TW") == ["2330.TW", "2330.TWO"]
+
+    captured_params = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, params=None):
+            captured_params.append(params)
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "msgArray": [
+                        {"c": "t00", "y": "42043.09", "z": "40963.46", "n": "發行量加權股價指數"},
+                        {"c": "2330", "y": "2315.0", "z": "2260.0", "n": "台積電"},
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(md_mod.httpx, "Client", FakeClient)
+    tw_quotes = TwseTpexFallbackProvider().fetch_tw_quotes(["^TWII", "^GSPC", "2330"])
+    assert captured_params
+    ex_ch = captured_params[0]["ex_ch"]
+    assert "tse_t00.tw" in ex_ch
+    assert "^TWII" not in ex_ch
+    assert "^GSPC" not in ex_ch
+    assert tw_quotes["^TWII"].price == pytest.approx(40963.46)
+    assert tw_quotes["2330"].price == pytest.approx(2260.0)
+
+
+
 
 
 

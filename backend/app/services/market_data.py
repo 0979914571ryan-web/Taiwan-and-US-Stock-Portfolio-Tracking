@@ -23,6 +23,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import certifi
 import httpx
@@ -329,10 +330,19 @@ class TwseTpexFallbackProvider:
                     clean_codes = []
                     code_map: Dict[str, str] = {}
                     for sym in batch:
-                        code = sym.replace(".TWO", "").replace(".TW", "")
-                        clean_codes.append(f"tse_{code}.tw")
-                        clean_codes.append(f"otc_{code}.tw")
-                        code_map[code] = sym
+                        norm_sym = sym.strip().upper()
+                        if norm_sym == "^TWII":
+                            clean_codes.append("tse_t00.tw")
+                            code_map["t00"] = sym
+                        elif norm_sym.startswith("^") or "=" in norm_sym:
+                            continue
+                        else:
+                            code = sym.replace(".TWO", "").replace(".TW", "")
+                            clean_codes.append(f"tse_{code}.tw")
+                            clean_codes.append(f"otc_{code}.tw")
+                            code_map[code] = sym
+                    if not clean_codes:
+                        continue
                     ex_ch = "|".join(clean_codes)
                     resp = client.get(self.ENDPOINT, params={"ex_ch": ex_ch, "json": "1", "delay": "0"})
                     if resp.status_code != 200:
@@ -374,10 +384,19 @@ class TwseTpexFallbackProvider:
         clean_codes = []
         code_map: Dict[str, str] = {}
         for sym in symbols:
-            code = sym.replace(".TWO", "").replace(".TW", "")
-            clean_codes.append(f"tse_{code}.tw")
-            clean_codes.append(f"otc_{code}.tw")
-            code_map[code] = sym
+            norm_sym = sym.strip().upper()
+            if norm_sym == "^TWII":
+                clean_codes.append("tse_t00.tw")
+                code_map["t00"] = sym
+            elif norm_sym.startswith("^") or "=" in norm_sym:
+                continue
+            else:
+                code = sym.replace(".TWO", "").replace(".TW", "")
+                clean_codes.append(f"tse_{code}.tw")
+                clean_codes.append(f"otc_{code}.tw")
+                code_map[code] = sym
+        if not clean_codes:
+            return names
         try:
             ex_ch = "|".join(clean_codes)
             ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
@@ -692,7 +711,7 @@ class YFinanceMarketDataProvider(MarketDataProvider):
 
     def resolve_yf_ticker(self, symbol: str, market: str) -> List[str]:
         sym = symbol.strip().upper()
-        if market.upper() == "US":
+        if market.upper() == "US" or sym.startswith("^") or "=" in sym:
             return [sym]
         if sym.endswith(".TW") or sym.endswith(".TWO"):
             return [sym]
@@ -980,15 +999,18 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         else:
             min_cached = min(cached_map.keys())
             max_cached = max(cached_map.keys())
-            prev_wd = end_date - timedelta(days=1)
-            while prev_wd.weekday() >= 5:
-                prev_wd -= timedelta(days=1)
+            today_tw = datetime.now(ZoneInfo("Asia/Taipei")).date()
+            target_wd = end_date
+            if end_date >= today_tw:
+                target_wd = end_date - timedelta(days=1)
+            while target_wd.weekday() >= 5:
+                target_wd -= timedelta(days=1)
             # If history starts well after start_date, fetch earlier segment too
             if min_cached > start_date + timedelta(days=5):
                 need_fetch = True
                 fetch_start = query_start
-            # Refresh whenever latest cached close is older than the most recent weekday
-            elif max_cached < prev_wd:
+            # Refresh whenever latest cached close is older than the expected latest trading weekday
+            elif max_cached < target_wd:
                 need_fetch = True
                 fetch_start = max_cached - timedelta(days=3)
 
@@ -1195,8 +1217,12 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             end_date=end_date,
         )
         # Overlay latest live benchmark price onto end_date so Benchmark KPIs & curve stay live
-        if end_date >= date.today() - timedelta(days=1):
-            mkt = "TW" if (sym == "^TWII" or is_tw_symbol(sym)) else "US"
+        today_tw = datetime.now(ZoneInfo("Asia/Taipei")).date()
+        latest_wd = today_tw - timedelta(days=1)
+        while latest_wd.weekday() >= 5:
+            latest_wd -= timedelta(days=1)
+        if end_date >= latest_wd and (end_date >= today_tw or end_date not in series):
+            mkt = "TW" if (sym in ("^TWII", "^TWOII") or is_tw_symbol(sym)) else "US"
             try:
                 quotes, _, _ = self.get_quotes([(sym, mkt)], force_refresh=False)
                 q = quotes.get(sym)
