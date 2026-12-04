@@ -132,15 +132,15 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                {isUsHolding ? '未實現損益（台幣 / 美金）' : '未實現損益（淨利潤）'}
+                {isUsHolding ? '未實現損益（美金 / 台幣）' : '未實現損益（淨利潤）'}
               </div>
               {isUsHolding ? (
                 <div className="mt-1 space-y-0.5 tabular-nums">
-                  <div className={`text-sm font-bold leading-snug ${pnlText(holding.unrealized_pnl_twd)}`}>
-                    {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
-                  </div>
-                  <div className={`text-xs font-semibold leading-snug ${pnlText(nativeUnrealizedPnl)}`}>
+                  <div className={`text-sm font-bold leading-snug ${pnlText(nativeUnrealizedPnl)}`}>
                     {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                  </div>
+                  <div className={`text-xs font-semibold leading-snug ${pnlText(holding.unrealized_pnl_twd)}`}>
+                    {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
                   </div>
                 </div>
               ) : (
@@ -202,15 +202,15 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
               )}
               <div>
                 <div className="text-slate-500 dark:text-slate-400">
-                  {isUsHolding ? '未實現損益（台幣 / 美金）' : '未實現損益（淨利潤）'}
+                  {isUsHolding ? '未實現損益（美金 / 台幣）' : '未實現損益（淨利潤）'}
                 </div>
                 {isUsHolding ? (
                   <div className="space-y-0.5">
-                    <div className={`font-semibold ${pnlText(holding.unrealized_pnl_twd)}`}>
-                      = {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
-                    </div>
                     <div className={`font-semibold ${pnlText(nativeUnrealizedPnl)}`}>
                       = {formatSignedMoney(nativeUnrealizedPnl, 'USD')} ({formatPct(nativeReturnPct)})
+                    </div>
+                    <div className={`font-semibold ${pnlText(holding.unrealized_pnl_twd)}`}>
+                      = {formatSignedMoney(holding.unrealized_pnl_twd, 'TWD')} ({formatPct(holding.unrealized_return_pct)})
                     </div>
                   </div>
                 ) : (
@@ -228,7 +228,7 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
             </div>
             <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
               {isUsHolding
-                ? '美股同時顯示台幣（含匯差，依買進成交匯率與即時匯率計算）與美金原幣未實現損益；賣出費用與融資利息依目前匯率換算，尚未實際賣出。'
+                ? '美股同時顯示美金原幣與台幣（含匯差，依買進成交匯率與即時匯率計算）未實現損益；賣出費用與融資利息依目前匯率換算，尚未實際賣出。'
                 : '這是依目前報價估算的淨利潤，尚未實際賣出。'}
             </p>
           </section>
