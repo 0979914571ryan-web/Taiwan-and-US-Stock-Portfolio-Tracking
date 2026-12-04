@@ -174,13 +174,19 @@ export const HoldingsPage: React.FC = () => {
                     onClick={() => setSelectedHoldingKey(`${h.account_id}-${h.symbol}-${h.position_type}`)}
                     className={`cursor-pointer transition border-l-4 ${
                       h.market === 'US'
-                        ? 'border-l-indigo-500 bg-indigo-50/55 dark:bg-indigo-500/[0.06] hover:bg-indigo-50/80 dark:hover:bg-indigo-500/[0.1]'
+                        ? 'border-l-indigo-500 dark:border-l-indigo-400 bg-indigo-50/95 dark:bg-indigo-500/[0.14] hover:bg-indigo-100/80 dark:hover:bg-indigo-500/[0.22]'
                         : 'border-l-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50'
                     }`}
                   >
                     <td className="px-4 py-3.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold">{h.symbol}</span>
+                        <span
+                          className={`font-bold ${
+                            h.market === 'US' ? 'text-indigo-700 dark:text-indigo-300' : ''
+                          }`}
+                        >
+                          {h.symbol}
+                        </span>
                         <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[120px]">
                           {h.name !== h.symbol ? h.name : ''}
                         </span>
@@ -189,7 +195,7 @@ export const HoldingsPage: React.FC = () => {
                         <span
                           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                             h.market === 'US'
-                              ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                              ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white shadow-sm shadow-indigo-500/25'
                               : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                           }`}
                         >
@@ -305,14 +311,20 @@ export const HoldingsPage: React.FC = () => {
                 onClick={() => setSelectedHoldingKey(`${h.account_id}-${h.symbol}-${h.position_type}`)}
                 className={`card p-4 shadow-sm active:scale-[0.99] transition cursor-pointer ${
                   h.market === 'US'
-                    ? 'border-l-2 border-l-indigo-500 bg-indigo-50/55 dark:bg-indigo-500/[0.06]'
+                    ? 'border-indigo-200 dark:border-indigo-500/40 border-l-4 border-l-indigo-500 dark:border-l-indigo-400 bg-indigo-50/95 dark:bg-indigo-500/[0.14]'
                     : ''
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-base">{h.symbol}</span>
+                      <span
+                        className={`font-bold text-base ${
+                          h.market === 'US' ? 'text-indigo-700 dark:text-indigo-300' : ''
+                        }`}
+                      >
+                        {h.symbol}
+                      </span>
                       <span className="text-xs text-slate-500 dark:text-slate-400">
                         {h.name !== h.symbol ? h.name : ''}
                       </span>
@@ -330,7 +342,7 @@ export const HoldingsPage: React.FC = () => {
                       <span
                         className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                           h.market === 'US'
-                            ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                            ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white shadow-sm shadow-indigo-500/25'
                             : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                         }`}
                       >
