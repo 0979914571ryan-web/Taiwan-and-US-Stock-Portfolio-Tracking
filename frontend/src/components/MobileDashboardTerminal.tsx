@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
+import { Loader2, ChevronDown, ChevronUp } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useChartPreference } from '../hooks/useChartPreference'
@@ -69,7 +69,6 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
     false,
     isBoolean
   )
-  const [riskOpen, setRiskOpen] = useState(false)
   const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null)
 
   const fx = summary.usd_twd_rate || 32.0
@@ -78,8 +77,6 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
     formatCompactCurrency(v, displayCurrency, fx, showSign)
 
   const risk = summary.risk
-  const holdingsNetInvested =
-    summary.remaining_cost_twd - summary.total_margin_loan_twd - summary.total_pledge_loan_twd
   const twDayChange = (summary.holdings || [])
     .filter((h) => h.market === 'TW')
     .reduce((acc, h) => acc + h.day_change_twd, 0)
@@ -314,118 +311,59 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
         </div>
       </div>
 
-      {/* 2. Relaxed 4-Column KPI Strip */}
+      {/* 2. Relaxed 4-Column KPI Strip (Full Numerical Values) */}
       <div className="grid grid-cols-4 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
-        <div className="px-1.5 py-2.5 text-center" title={fmt(summary.total_market_value_twd)}>
-          <div className="text-[10px] text-slate-400">總持倉市值</div>
-          <div className="text-[13px] font-bold mt-1 truncate">
-            {fmtCompact(summary.total_market_value_twd)}
+        <div className="px-1 py-2.5 text-center min-w-0">
+          <div className="text-[9.5px] text-slate-400 truncate">總持倉市值</div>
+          <div className="text-[11px] font-bold mt-1 leading-tight break-all">
+            {fmt(summary.total_market_value_twd)}
           </div>
         </div>
-        <div className="px-1.5 py-2.5 text-center" title={fmt(summary.unrealized_pnl_twd, true)}>
-          <div className="text-[10px] text-slate-400">未實現淨利</div>
-          <div className={`text-[13px] font-bold mt-1 truncate ${pnlText(summary.unrealized_pnl_twd)}`}>
-            {fmtCompact(summary.unrealized_pnl_twd, true)}
+        <div className="px-1 py-2.5 text-center min-w-0">
+          <div className="text-[9.5px] text-slate-400 truncate">未實現淨利</div>
+          <div className={`text-[11px] font-bold mt-1 leading-tight break-all ${pnlText(summary.unrealized_pnl_twd)}`}>
+            {fmt(summary.unrealized_pnl_twd, true)}
           </div>
         </div>
-        <div className="px-1.5 py-2.5 text-center" title={fmt(summary.total_liabilities_twd)}>
-          <div className="text-[10px] text-slate-400">總負債含息</div>
-          <div className="text-[13px] font-bold mt-1 text-amber-600 dark:text-amber-400 truncate">
-            {fmtCompact(summary.total_liabilities_twd)}
+        <div className="px-1 py-2.5 text-center min-w-0">
+          <div className="text-[9.5px] text-slate-400 truncate">總負債含息</div>
+          <div className="text-[11px] font-bold mt-1 leading-tight text-amber-600 dark:text-amber-400 break-all">
+            {fmt(summary.total_liabilities_twd)}
           </div>
         </div>
-        <div className="px-1.5 py-2.5 text-center">
-          <div className="text-[10px] text-slate-400">整戶維持率</div>
-          <div className={`text-[13px] font-bold mt-1 truncate ${maintColorClass}`}>
+        <div className="px-1 py-2.5 text-center min-w-0">
+          <div className="text-[9.5px] text-slate-400 truncate">整戶維持率</div>
+          <div className={`text-[12px] font-bold mt-1 truncate ${maintColorClass}`}>
             {primaryMaintRatio !== null ? `${primaryMaintRatio.toFixed(1)}%` : '無槓桿'}
           </div>
         </div>
       </div>
 
-      {/* 3. Collapsible Risk Strip */}
-      <button
-        type="button"
-        onClick={() => setRiskOpen((o) => !o)}
-        className="w-full px-3.5 py-2.5 bg-slate-100/80 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] tabular-nums"
-      >
-        <span className="truncate">
-          <strong className={riskStatusDotClass}>● {riskStatusLabel}</strong>
-          {' · '}槓桿 {risk.effective_leverage !== null ? `${risk.effective_leverage.toFixed(2)}x` : '1.00x'}
-          {' · '}日息 {fmt(risk.est_daily_interest_twd)}
-        </span>
-        <span className="inline-flex items-center gap-0.5 text-blue-600 dark:text-blue-400 font-semibold shrink-0">
-          {riskOpen ? '收合' : '詳情'}
-          {riskOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-        </span>
-      </button>
-
-      {riskOpen && (
-        <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px] tabular-nums">
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">
-              融資維持率（借款 {fmt(risk.total_margin_loan_twd)}）
-            </span>
-            <strong className={risk.margin_maintenance_ratio !== null ? maintColorClass : ''}>
-              {risk.margin_maintenance_ratio !== null
-                ? `${risk.margin_maintenance_ratio.toFixed(2)}%${
-                    risk.margin_buffer_to_130_pct !== null
-                      ? `（可跌 ${risk.margin_buffer_to_130_pct.toFixed(1)}%）`
-                      : ''
-                  }`
-                : '無融資'}
-            </strong>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">
-              質押維持率（借款 {fmt(risk.total_pledge_loan_twd)}）
-            </span>
-            <strong>
-              {risk.pledge_maintenance_ratio !== null
-                ? `${risk.pledge_maintenance_ratio.toFixed(2)}%`
-                : '無質押'}
-            </strong>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">累計未實現利息</span>
-            <strong className="text-amber-500">{fmt(risk.total_accrued_interest_twd)}</strong>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">剩餘成本 / 淨投入本金</span>
-            <strong>
-              {fmtCompact(summary.remaining_cost_twd)} / {fmtCompact(holdingsNetInvested)}
-            </strong>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Chart: Net Equity vs Total Market Value + Range Dropdown + Collapsible Toggle */}
+      {/* 3. Chart: Net Equity vs Total Market Value + Range Dropdown + Collapsible Toggle */}
       <div className="px-3 py-2 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]">
-              {[
-                { key: 'net' as const, label: '淨資產' },
-                { key: 'mv' as const, label: '總市值' },
-              ].map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  onClick={() => {
-                    setHistoryMetric(m.key)
-                    if (chartCollapsed) setChartCollapsed(false)
-                  }}
-                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                    historyMetric === m.key
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+          {!chartCollapsed ? (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]">
+                {[
+                  { key: 'net' as const, label: '淨資產' },
+                  { key: 'mv' as const, label: '總市值' },
+                ].map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setHistoryMetric(m.key)}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                      historyMetric === m.key
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
 
-            {!chartCollapsed && (
               <select
                 value={historyRange}
                 onChange={(e) => setHistoryRange(e.target.value as MobileRangeKey)}
@@ -442,14 +380,18 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
                   </option>
                 ))}
               </select>
-            )}
-          </div>
+            </div>
+          ) : (
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              走勢圖表已收起
+            </span>
+          )}
 
           <button
             type="button"
             onClick={() => setChartCollapsed((c) => !c)}
             aria-expanded={!chartCollapsed}
-            className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition shrink-0"
+            className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition shrink-0 ml-auto"
           >
             <span>{chartCollapsed ? '展開圖表' : '收起'}</span>
             {chartCollapsed ? (
@@ -572,16 +514,16 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
               <thead>
                 <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
                   <th className="sticky left-0 z-20 bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 pr-1 py-1.5 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)]">
-                    標的
+                    公司
                   </th>
                   <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
                     今日損益
                   </th>
                   <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                    現價<br />漲跌幅
+                    現價 /<br />漲跌幅
                   </th>
                   <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                    未實現<br />報酬率
+                    凈利潤 /<br />報酬率
                   </th>
                   <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
                     股數
