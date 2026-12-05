@@ -77,6 +77,8 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
     formatTWD(v, showSign).replace(/^(\+?)(NT\$\s*)/, '$1')
   const fmtHoldingCompactTwd = (v: number, showSign = false) =>
     formatCompactCurrency(v, 'TWD', fx, showSign, true)
+  const fmtNoNtd = (v: number, showSign = false) =>
+    formatVal(v, fx, showSign).replace(/NT\$\s?/g, '')
   const fmtHoldingAvgCost = (h: HoldingItem) => formatNumber(h.avg_cost_twd, 2)
 
   const risk = summary.risk
@@ -290,7 +292,7 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
             今日損益 {sessionDateBadge}
           </div>
           <div className={`text-[15px] font-extrabold leading-tight mt-1 ${pnlText(summary.day_change_twd)}`}>
-            {fmt(summary.day_change_twd, true)}{' '}
+            {fmtNoNtd(summary.day_change_twd, true)}{' '}
             <span className="text-[11.5px] font-bold">{formatPct(summary.day_change_pct)}</span>
           </div>
           <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-1">
@@ -305,19 +307,19 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
         <div className="px-1 py-2.5 text-center min-w-0">
           <div className="text-[9.5px] text-slate-400 truncate">總持倉市值</div>
           <div className="text-[11px] font-bold mt-1 leading-tight break-all">
-            {fmt(summary.total_market_value_twd)}
+            {fmtNoNtd(summary.total_market_value_twd)}
           </div>
         </div>
         <div className="px-1 py-2.5 text-center min-w-0">
           <div className="text-[9.5px] text-slate-400 truncate">未實現淨利</div>
           <div className={`text-[11px] font-bold mt-1 leading-tight break-all ${pnlText(summary.unrealized_pnl_twd)}`}>
-            {fmt(summary.unrealized_pnl_twd, true)}
+            {fmtNoNtd(summary.unrealized_pnl_twd, true)}
           </div>
         </div>
         <div className="px-1 py-2.5 text-center min-w-0">
           <div className="text-[9.5px] text-slate-400 truncate">總負債含息</div>
           <div className="text-[11px] font-bold mt-1 leading-tight text-amber-600 dark:text-amber-400 break-all">
-            {fmt(summary.total_liabilities_twd)}
+            {fmtNoNtd(summary.total_liabilities_twd)}
           </div>
         </div>
         <div className="px-1 py-2.5 text-center min-w-0">
