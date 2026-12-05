@@ -64,7 +64,7 @@ export const DashboardPage: React.FC = () => {
   } = usePreferences()
   const [historyRange, setHistoryRange] = useChartPreference<RangeKey>(
     'dashboard_equity_range',
-    '6M',
+    'ALL',
     isRangeKey
   )
   const [historyMetric, setHistoryMetric] = useChartPreference<'mv' | 'net'>(

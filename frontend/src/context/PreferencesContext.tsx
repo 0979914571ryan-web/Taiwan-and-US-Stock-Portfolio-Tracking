@@ -37,7 +37,7 @@ const DEFAULT_PREFS: UserPreferences = {
   costBasisMethod: 'FIFO',
   includeAccruedInterest: true,
   quoteRefreshSeconds: 15,
-  defaultHistoryRange: '6M',
+  defaultHistoryRange: 'ALL',
   defaultAllocationTab: 'symbol',
   defaultBenchmarkSymbol: '^TWII',
 }
@@ -53,7 +53,7 @@ function normalizePrefs(raw: Partial<UserPreferences>): UserPreferences {
   const refresh = parsedRefresh === 60 ? 15 : parsedRefresh
   const range = VALID_RANGES.includes(raw.defaultHistoryRange as HistoryRange)
     ? (raw.defaultHistoryRange as HistoryRange)
-    : '6M'
+    : 'ALL'
   const alloc = VALID_ALLOC_TABS.includes(raw.defaultAllocationTab as AllocationTab)
     ? (raw.defaultAllocationTab as AllocationTab)
     : 'symbol'

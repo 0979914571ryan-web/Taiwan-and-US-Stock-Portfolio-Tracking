@@ -59,7 +59,7 @@ export const DailyPnlChartCard: React.FC<DailyPnlChartCardProps> = ({
     downColorHex,
   } = usePreferences()
 
-  const [range, setRange] = useChartPreference<RangeKey>('daily_pnl_range', '6M', isRangeKey)
+  const [range, setRange] = useChartPreference<RangeKey>('daily_pnl_range', 'ALL', isRangeKey)
   const [metric, setMetric] = useChartPreference<'amount' | 'pct'>(
     'daily_pnl_metric',
     'amount',

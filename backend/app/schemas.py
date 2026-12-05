@@ -699,7 +699,7 @@ class AppSettingsResponse(BaseModel):
     cost_basis_method: Literal["FIFO", "AVG"] = "FIFO"
     include_accrued_interest: bool = True
     quote_refresh_seconds: int = 15
-    default_history_range: Literal["1M", "3M", "6M", "YTD", "1Y", "ALL"] = "6M"
+    default_history_range: Literal["1M", "3M", "6M", "YTD", "1Y", "ALL"] = "ALL"
     default_allocation_tab: Literal["symbol", "market", "attribute"] = "symbol"
     default_benchmark_symbol: str = "^TWII"
     onboarding_broker_done: bool = False

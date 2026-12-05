@@ -82,7 +82,7 @@ export const BenchmarkPage: React.FC = () => {
   const [customInput, setCustomInput] = useState('')
   const [benchSuggestions, setBenchSuggestions] = useState<StockSearchItem[]>([])
   const [showBenchSuggestions, setShowBenchSuggestions] = useState(false)
-  const [range, setRange] = useChartPreference<RangeKey>('benchmark_range', '6M', isRangeKey)
+  const [range, setRange] = useChartPreference<RangeKey>('benchmark_range', 'ALL', isRangeKey)
 
   useEffect(() => {
     const q = customInput.trim()

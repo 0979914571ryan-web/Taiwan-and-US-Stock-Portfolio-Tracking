@@ -51,7 +51,7 @@ DEFAULT_SETTINGS = {
     "cost_basis_method": "FIFO",
     "include_accrued_interest": "true",
     "quote_refresh_seconds": "15",
-    "default_history_range": "6M",
+    "default_history_range": "ALL",
     "default_allocation_tab": "symbol",
     "default_benchmark_symbol": "^TWII",
     "onboarding_broker_done": "false",
@@ -181,9 +181,9 @@ def get_user_preferences(db: Session, user_id: int) -> Dict[str, object]:
             refresh_sec = 15
     except ValueError:
         refresh_sec = 15
-    hist_range = str(data.get("default_history_range", "6M")).upper()
+    hist_range = str(data.get("default_history_range", "ALL")).upper()
     if hist_range not in ("1M", "3M", "6M", "YTD", "1Y", "ALL"):
-        hist_range = "6M"
+        hist_range = "ALL"
     alloc_tab = str(data.get("default_allocation_tab", "symbol")).lower()
     if alloc_tab not in ("symbol", "market", "attribute"):
         alloc_tab = "symbol"
