@@ -116,11 +116,18 @@ def pad_history_to_full_window(
 ) -> HistoryResponse:
     """
     Ensure `history.points` covers the full requested calendar window `[window_start, end_date]`
-    for benchmark comparison charts even when no transactions existed in the earlier portion
-    of the window (or when no transactions exist at all).
+    for benchmark comparison charts when the portfolio had NO transactions prior to the
+    first point (i.e. `starts_at_inception=True` or completely empty history).
+
+    CRITICAL: Never prepend zero-value points when `starts_at_inception=False` (sub-period slice
+    where the user already held positions before the window, e.g. `desired_start` is a weekend
+    and the first sliced trading day is Monday), otherwise opening Net Equity would be treated
+    as instant profit from NT$0 and cause a massive vertical spike.
     """
     rk = range_key.upper()
     if history.points:
+        if not history.starts_at_inception:
+            return history
         end_d = history.points[-1].date
         first_pt_date = history.points[0].date
         desired_start = resolve_window_start_unclamped(rk, end_d, fallback_start=first_pt_date)

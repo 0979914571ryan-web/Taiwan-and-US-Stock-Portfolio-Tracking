@@ -729,6 +729,60 @@ def test_benchmark_shows_full_timeline_before_first_transaction():
     assert comp.alpha_pct == pytest.approx(5.0, abs=0.05)
 
 
+def test_pad_history_does_not_prepend_zeros_for_subperiod_with_existing_holdings():
+    """
+    Regression test for vertical +1000% spike bug:
+    When a user already held positions BEFORE the sliced window (e.g. 3M starting Saturday 2026-09-05,
+    first trading day Monday 2026-09-07), `starts_at_inception` is False.
+    `pad_history_to_full_window` MUST NOT prepend zero points for 2026-09-05, otherwise
+    opening Net Equity on 2026-09-07 would be miscounted as instant profit from NT$0.
+    """
+    from app.services.history import pad_history_to_full_window
+
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    txs = [
+        # Pre-existing holding bought well before 3M window
+        TxRecord(1, 1, date(2026, 6, 1), "BUY", "TW", "2330", "台積電", False, 1000, 1000.0, "TWD", 1.0, 0.0, 0.0),
+        # Small add on Monday 2026-09-07 (first business day of 3M window)
+        TxRecord(2, 1, date(2026, 9, 7), "BUY", "TW", "2330", "台積電", False, 100, 1000.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    price_series = {
+        "2330": {
+            date(2026, 6, 1): 1000.0,
+            date(2026, 9, 7): 1000.0,
+            date(2026, 12, 4): 1100.0,
+        }
+    }
+    bench_prices = {
+        date(2026, 9, 7): 100.0,
+        date(2026, 12, 4): 105.0,
+    }
+    as_of = date(2026, 12, 4)  # 3M desired_start = 2026-09-05 (Saturday)
+    raw_hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series=price_series,
+        fx_series={date(2026, 6, 1): 32.0},
+        range_key="3M",
+        as_of_date=as_of,
+    )
+    assert raw_hist.starts_at_inception is False
+    padded_hist = pad_history_to_full_window(raw_hist, range_key="3M", as_of_date=as_of)
+    # Must NOT prepend a fake 2026-09-05 zero point
+    assert padded_hist.points[0].date == date(2026, 9, 7)
+
+    comp = compute_benchmark_comparison(padded_hist, bench_prices, "0050.TW", "3M", include_dividends=False)
+    assert comp.points[0].date == date(2026, 9, 7)
+    assert comp.points[0].portfolio_return_pct == pytest.approx(0.0, abs=0.05)
+    assert comp.points[0].benchmark_return_pct == pytest.approx(0.0, abs=0.05)
+    assert comp.portfolio_period_return_pct == pytest.approx(10.0, abs=0.1)
+    assert comp.benchmark_period_return_pct == pytest.approx(5.0, abs=0.1)
+
+
+
 
 
 

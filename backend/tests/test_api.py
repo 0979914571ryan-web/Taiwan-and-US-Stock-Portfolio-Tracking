@@ -1493,6 +1493,9 @@ def test_benchmark_endpoint_renders_full_timeline_with_or_without_prior_trades(c
     assert r_setup.status_code == 201
     headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
 
+    from zoneinfo import ZoneInfo
+
+    monkeypatch.setattr(portfolio_router, "now_taipei", lambda: datetime(2026, 12, 4, 15, 0, tzinfo=ZoneInfo("Asia/Taipei")))
     monkeypatch.setattr(portfolio_router, "today_taipei", lambda: date(2026, 12, 4))
     monkeypatch.setattr(portfolio_router, "resolve_effective_tw_session_date", lambda tw_non_trading_dates=None: date(2026, 12, 4))
 
