@@ -74,13 +74,16 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) onClose()
         }}
       >
-        <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 px-6 py-4">
+        <div className="w-full max-w-4xl rounded-t-2xl sm:rounded-2xl border-t sm:border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C31] shadow-2xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden safe-bottom">
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
+          <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+        </div>
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3 sm:py-4">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold">

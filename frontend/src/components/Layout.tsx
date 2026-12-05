@@ -211,7 +211,7 @@ export const Layout: React.FC = () => {
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen pb-24 lg:pb-0">
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-0">
         {/* Top Bar */}
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B1120]/85 backdrop-blur-md px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3">
             <div className="flex items-center gap-2 min-w-0 lg:hidden">
@@ -300,7 +300,7 @@ export const Layout: React.FC = () => {
                   // Local theme already persisted
                 })
               }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              className="flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 transition"
               title={theme === 'dark' ? '切換淺色模式' : '切換深色模式'}
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -308,7 +308,7 @@ export const Layout: React.FC = () => {
 
             <button
               onClick={() => logout()}
-              className="lg:hidden flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+              className="lg:hidden flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 active:scale-95 transition"
               title="登出"
             >
               <LogOut className="h-4 w-4" />
@@ -354,7 +354,7 @@ export const Layout: React.FC = () => {
       <OnboardingGuide />
 
       {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.35)]">
         <div className={`grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'} h-16 safe-bottom box-content`}>
           {navItems.map(({ to, short, icon: Icon }) => (
             <NavLink
@@ -363,15 +363,28 @@ export const Layout: React.FC = () => {
               end={to === '/'}
               onClick={(e) => handleGuardedNavClick(e, to)}
               className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-1 min-w-0 px-0.5 text-[10px] sm:text-[11px] font-medium transition-colors ${
+                `relative flex flex-col items-center justify-center gap-0.5 min-w-0 px-0.5 text-[10px] sm:text-[11px] font-medium transition-all active:scale-95 ${
                   isActive
                     ? 'text-blue-600 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400'
                 }`
               }
             >
-              <Icon className="h-5 w-5 shrink-0" />
-              <span className="truncate max-w-full">{short}</span>
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400" />
+                  )}
+                  <span
+                    className={`flex items-center justify-center rounded-xl px-2.5 py-1 transition-colors ${
+                      isActive ? 'bg-blue-500/12 dark:bg-blue-500/15' : ''
+                    }`}
+                  >
+                    <Icon className="h-[18px] w-[18px] shrink-0" />
+                  </span>
+                  <span className="truncate max-w-full leading-none">{short}</span>
+                </>
+              )}
             </NavLink>
           ))}
         </div>

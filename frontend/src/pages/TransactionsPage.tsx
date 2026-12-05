@@ -478,50 +478,199 @@ export const TransactionsPage: React.FC = () => {
 
       {/* Transactions List */}
       {subTab === 'transactions' ? (
-        <div className="overflow-x-auto card">
-          {txLoading ? (
-            <div className="p-8 text-center text-sm text-slate-400">載入中...</div>
-          ) : filteredTransactions.length === 0 ? (
-            <div className="p-12 text-center text-sm text-slate-400">
-              {transactions.length === 0
-                ? '目前沒有任何交易紀錄，請點擊「新增交易」或使用「AI 匯入」開始記錄'
-                : '找不到符合搜尋條件的交易紀錄'}
+        txLoading ? (
+          <div className="card p-8 text-center text-sm text-slate-400">載入中...</div>
+        ) : filteredTransactions.length === 0 ? (
+          <div className="card p-12 text-center text-sm text-slate-400">
+            {transactions.length === 0
+              ? '目前沒有任何交易紀錄，請點擊「新增交易」或使用「AI 匯入」開始記錄'
+              : '找不到符合搜尋條件的交易紀錄'}
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto card">
+              <table className="w-full text-xs sm:text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    {bulkMode && (
+                      <th className="w-10 px-3 py-3 text-center">
+                        <input
+                          ref={selectAllRef}
+                          type="checkbox"
+                          checked={allFilteredSelected}
+                          onChange={toggleSelectAllFiltered}
+                          aria-label="全選目前篩選交易"
+                          className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 cursor-pointer"
+                        />
+                      </th>
+                    )}
+                    <th className="px-3 py-3 text-left font-medium whitespace-nowrap">日期</th>
+                    <th className="px-3 py-3 text-left font-medium whitespace-nowrap">類型</th>
+                    <th className="px-3 py-3 text-left font-medium whitespace-nowrap">標的</th>
+                    <th className="px-3 py-3 text-left font-medium whitespace-nowrap">公司名稱</th>
+                    <th className="px-3 py-3 text-left font-medium whitespace-nowrap">交易券商</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">單價</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">股數</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">手續費</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">證交稅</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">當日匯率</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">借款/折數</th>
+                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
+                  {filteredTransactions.map((t) => {
+                    const isSelected = bulkMode && selectedIds.has(t.id)
+                    return (
+                    <tr
+                      key={t.id}
+                      onClick={
+                        bulkMode
+                          ? (e) => {
+                              const target = e.target as HTMLElement
+                              if (target.closest('button') || target.closest('input')) return
+                              toggleRowSelection(t.id)
+                            }
+                          : undefined
+                      }
+                      className={`transition-colors ${bulkMode ? 'cursor-pointer' : ''} ${
+                        isSelected
+                          ? 'bg-blue-500/[0.08] dark:bg-blue-500/[0.12]'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      {bulkMode && (
+                        <td className="px-3 py-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleRowSelection(t.id)}
+                            aria-label={`選取 ${t.trade_date} ${t.symbol}`}
+                            className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      <td className="px-3 py-3 whitespace-nowrap">{t.trade_date}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                            t.tx_type.includes('BUY')
+                              ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                              : t.tx_type.includes('SELL')
+                                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                : t.tx_type === 'CAPITAL_REDUCTION' || t.tx_type === 'MERGER_SWAP'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                          }`}
+                        >
+                          {TX_TYPE_LABELS[t.tx_type] || t.tx_type}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap font-semibold">
+                        {t.tx_type === 'MERGER_SWAP' && t.target_symbol
+                          ? `${t.symbol} → ${t.target_symbol}`
+                          : t.symbol}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap text-slate-700 dark:text-slate-200">
+                        {t.tx_type === 'MERGER_SWAP' && t.target_symbol
+                          ? `${t.name || t.symbol} → ${t.target_name || t.target_symbol}`
+                          : t.name && t.name.toUpperCase() !== t.symbol.toUpperCase()
+                            ? t.name
+                            : '—'}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                          {t.account_name || '—'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        {t.tx_type === 'CAPITAL_REDUCTION'
+                          ? t.price > 0
+                            ? `退 ${formatExactMoney(t.price, t.currency)}`
+                            : '虧損減資'
+                          : t.tx_type === 'MERGER_SWAP'
+                            ? t.price > 0
+                              ? `另收 ${formatExactMoney(t.price, t.currency)}`
+                              : '純換股'
+                            : t.price > 0
+                              ? formatExactMoney(t.price, t.currency)
+                              : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        {t.tx_type === 'CAPITAL_REDUCTION'
+                          ? `-${formatExactNumber(t.quantity)}`
+                          : formatExactNumber(t.quantity)}
+                      </td>
+                      <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
+                        {t.fee > 0 ? formatExactMoney(t.fee, t.currency) : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
+                        {t.tax > 0 ? formatExactMoney(t.tax, t.currency) : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
+                        {t.currency === 'USD' ? formatExactNumber(t.fx_rate) : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
+                        {t.loan_amount ? formatExactMoney(t.loan_amount, 'TWD') : ''}
+                        {t.collateral_haircut ? `折數 ${formatExactNumber(t.collateral_haircut * 100)}%` : ''}
+                        {!t.loan_amount && !t.collateral_haircut ? '—' : ''}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => {
+                            setEditingTx(t)
+                            setFormOpen(true)
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 transition"
+                          title="編輯"
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            setConfirmState({
+                              title: '刪除交易紀錄',
+                              message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
+                              confirmLabel: '刪除',
+                              onConfirm: () => deleteTxMut.mutate(t.id),
+                            })
+                          }
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 ml-1 transition"
+                          title="刪除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
-          ) : (
-            <table className="w-full text-xs sm:text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  {bulkMode && (
-                    <th className="w-10 px-3 py-3 text-center">
-                      <input
-                        ref={selectAllRef}
-                        type="checkbox"
-                        checked={allFilteredSelected}
-                        onChange={toggleSelectAllFiltered}
-                        aria-label="全選目前篩選交易"
-                        className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 cursor-pointer"
-                      />
-                    </th>
-                  )}
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">日期</th>
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">類型</th>
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">標的</th>
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">公司名稱</th>
-                  <th className="px-3 py-3 text-left font-medium whitespace-nowrap">交易券商</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">單價</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">股數</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">手續費</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">證交稅</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">當日匯率</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">借款/折數</th>
-                  <th className="px-3 py-3 text-right font-medium whitespace-nowrap">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
-                {filteredTransactions.map((t) => {
-                  const isSelected = bulkMode && selectedIds.has(t.id)
-                  return (
-                  <tr
+
+            {/* Mobile Card List */}
+            <div className="md:hidden space-y-2.5">
+              {filteredTransactions.map((t) => {
+                const isSelected = bulkMode && selectedIds.has(t.id)
+                const priceLabel =
+                  t.tx_type === 'CAPITAL_REDUCTION'
+                    ? t.price > 0
+                      ? `退 ${formatExactMoney(t.price, t.currency)}`
+                      : '虧損減資'
+                    : t.tx_type === 'MERGER_SWAP'
+                      ? t.price > 0
+                        ? `另收 ${formatExactMoney(t.price, t.currency)}`
+                        : '純換股'
+                      : t.price > 0
+                        ? formatExactMoney(t.price, t.currency)
+                        : '—'
+                const qtyLabel =
+                  t.tx_type === 'CAPITAL_REDUCTION'
+                    ? `-${formatExactNumber(t.quantity)}`
+                    : formatExactNumber(t.quantity)
+                return (
+                  <div
                     key={t.id}
                     onClick={
                       bulkMode
@@ -532,132 +681,139 @@ export const TransactionsPage: React.FC = () => {
                           }
                         : undefined
                     }
-                    className={`transition-colors ${bulkMode ? 'cursor-pointer' : ''} ${
+                    className={`card p-3.5 transition-colors ${
+                      bulkMode ? 'cursor-pointer' : ''
+                    } ${
                       isSelected
-                        ? 'bg-blue-500/[0.08] dark:bg-blue-500/[0.12]'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        ? 'ring-2 ring-blue-500/60 bg-blue-500/[0.06] dark:bg-blue-500/[0.12]'
+                        : ''
                     }`}
                   >
-                    {bulkMode && (
-                      <td className="px-3 py-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => toggleRowSelection(t.id)}
-                          aria-label={`選取 ${t.trade_date} ${t.symbol}`}
-                          className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 cursor-pointer"
-                        />
-                      </td>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {bulkMode && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleRowSelection(t.id)}
+                            aria-label={`選取 ${t.trade_date} ${t.symbol}`}
+                            className="mt-1 h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 cursor-pointer shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                t.tx_type.includes('BUY')
+                                  ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                                  : t.tx_type.includes('SELL')
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                    : t.tx_type === 'CAPITAL_REDUCTION' || t.tx_type === 'MERGER_SWAP'
+                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                      : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                              }`}
+                            >
+                              {TX_TYPE_LABELS[t.tx_type] || t.tx_type}
+                            </span>
+                            <span className="font-bold text-sm truncate">
+                              {t.tx_type === 'MERGER_SWAP' && t.target_symbol
+                                ? `${t.symbol} → ${t.target_symbol}`
+                                : t.symbol}
+                            </span>
+                            {t.name && t.name.toUpperCase() !== t.symbol.toUpperCase() && (
+                              <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {t.tx_type === 'MERGER_SWAP' && t.target_symbol
+                                  ? `${t.name} → ${t.target_name || t.target_symbol}`
+                                  : t.name}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            <span>{t.trade_date}</span>
+                            {t.account_name && (
+                              <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                                {t.account_name}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingTx(t)
+                            setFormOpen(true)
+                          }}
+                          className="p-2 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 active:scale-95 transition"
+                          title="編輯"
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmState({
+                              title: '刪除交易紀錄',
+                              message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
+                              confirmLabel: '刪除',
+                              onConfirm: () => deleteTxMut.mutate(t.id),
+                            })
+                          }
+                          className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 active:scale-95 transition"
+                          title="刪除"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 text-xs tabular-nums">
+                      <div>
+                        <div className="text-[10px] text-slate-400">單價</div>
+                        <div className="font-semibold mt-0.5 truncate">{priceLabel}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">股數</div>
+                        <div className="font-semibold mt-0.5 truncate">{qtyLabel}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400">費 / 稅</div>
+                        <div className="text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                          {t.fee > 0 ? formatExactMoney(t.fee, t.currency) : '—'}
+                          {t.tax > 0 ? ` / ${formatExactMoney(t.tax, t.currency)}` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(t.currency === 'USD' || t.loan_amount || t.collateral_haircut) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        {t.currency === 'USD' && <span>匯率 {formatExactNumber(t.fx_rate)}</span>}
+                        {t.loan_amount ? <span>借款 {formatExactMoney(t.loan_amount, 'TWD')}</span> : null}
+                        {t.collateral_haircut ? (
+                          <span>折數 {formatExactNumber(t.collateral_haircut * 100)}%</span>
+                        ) : null}
+                      </div>
                     )}
-                    <td className="px-3 py-3 whitespace-nowrap">{t.trade_date}</td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                          t.tx_type.includes('BUY')
-                            ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                            : t.tx_type.includes('SELL')
-                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : t.tx_type === 'CAPITAL_REDUCTION' || t.tx_type === 'MERGER_SWAP'
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
-                        }`}
-                      >
-                        {TX_TYPE_LABELS[t.tx_type] || t.tx_type}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap font-semibold">
-                      {t.tx_type === 'MERGER_SWAP' && t.target_symbol
-                        ? `${t.symbol} → ${t.target_symbol}`
-                        : t.symbol}
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap text-slate-700 dark:text-slate-200">
-                      {t.tx_type === 'MERGER_SWAP' && t.target_symbol
-                        ? `${t.name || t.symbol} → ${t.target_name || t.target_symbol}`
-                        : t.name && t.name.toUpperCase() !== t.symbol.toUpperCase()
-                          ? t.name
-                          : '—'}
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <span className="inline-flex items-center rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                        {t.account_name || '—'}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap">
-                      {t.tx_type === 'CAPITAL_REDUCTION'
-                        ? t.price > 0
-                          ? `退 ${formatExactMoney(t.price, t.currency)}`
-                          : '虧損減資'
-                        : t.tx_type === 'MERGER_SWAP'
-                          ? t.price > 0
-                            ? `另收 ${formatExactMoney(t.price, t.currency)}`
-                            : '純換股'
-                          : t.price > 0
-                            ? formatExactMoney(t.price, t.currency)
-                            : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap">
-                      {t.tx_type === 'CAPITAL_REDUCTION'
-                        ? `-${formatExactNumber(t.quantity)}`
-                        : formatExactNumber(t.quantity)}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.fee > 0 ? formatExactMoney(t.fee, t.currency) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.tax > 0 ? formatExactMoney(t.tax, t.currency) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
-                      {t.currency === 'USD' ? formatExactNumber(t.fx_rate) : '—'}
-                    </td>
-                    <td className="px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
-                      {t.loan_amount ? formatExactMoney(t.loan_amount, 'TWD') : ''}
-                      {t.collateral_haircut ? `折數 ${formatExactNumber(t.collateral_haircut * 100)}%` : ''}
-                      {!t.loan_amount && !t.collateral_haircut ? '—' : ''}
-                    </td>
-                    <td className="px-3 py-3 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => {
-                          setEditingTx(t)
-                          setFormOpen(true)
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 transition"
-                        title="編輯"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() =>
-                          setConfirmState({
-                            title: '刪除交易紀錄',
-                            message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
-                            confirmLabel: '刪除',
-                            onConfirm: () => deleteTxMut.mutate(t.id),
-                          })
-                        }
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 ml-1 transition"
-                        title="刪除"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          )}
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        )
+      ) : divLoading ? (
+        <div className="card p-8 text-center text-sm text-slate-400">載入中...</div>
+      ) : filteredDividends.length === 0 ? (
+        <div className="card p-12 text-center text-sm text-slate-400">
+          {dividends.length === 0
+            ? '尚無股利紀錄，新增或匯入交易後系統會依持股期間同步除息配息紀錄。'
+            : '找不到符合搜尋條件的股利紀錄'}
         </div>
       ) : (
-        <div className="overflow-x-auto card">
-          {divLoading ? (
-            <div className="p-8 text-center text-sm text-slate-400">載入中...</div>
-          ) : filteredDividends.length === 0 ? (
-            <div className="p-12 text-center text-sm text-slate-400">
-              {dividends.length === 0
-                ? '尚無股利紀錄，新增或匯入交易後系統會依持股期間同步除息配息紀錄。'
-                : '找不到符合搜尋條件的股利紀錄'}
-            </div>
-          ) : (
+        <>
+          {/* Desktop Dividends Table */}
+          <div className="hidden md:block overflow-x-auto card">
             <table className="w-full text-xs sm:text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
@@ -718,8 +874,67 @@ export const TransactionsPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+
+          {/* Mobile Dividends Card List */}
+          <div className="md:hidden space-y-2.5">
+            {filteredDividends.map((d) => (
+              <div key={d.id} className="card p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 px-2 py-0.5 text-[11px] font-semibold">
+                        {d.dividend_type === 'CASH' ? '現金股利' : '股票股利'}
+                      </span>
+                      <span className="font-bold text-sm">{d.symbol}</span>
+                      {d.name && d.name !== d.symbol && (
+                        <span className="text-xs text-slate-500 dark:text-slate-400 truncate">{d.name}</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {d.pay_date}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className={`text-right font-bold text-sm tabular-nums ${pnlText(1)}`}>
+                      {d.dividend_type === 'CASH'
+                        ? formatExactMoney(Math.floor(d.net_amount_twd + 1e-9), 'TWD', 0)
+                        : `+${formatExactNumber(d.stock_shares)} 股`}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          title: '刪除股利紀錄',
+                          message: `確定要刪除 ${d.pay_date} ${d.symbol} 的股利紀錄嗎？`,
+                          confirmLabel: '刪除',
+                          onConfirm: () => deleteDivMut.mutate(d.id),
+                        })
+                      }
+                      className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 active:scale-95 transition"
+                      title="刪除"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {(d.dividend_type === 'CASH' || cleanDividendNote(d.note)) && (
+                  <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {d.dividend_type === 'CASH' && (
+                      <span>
+                        稅前 {formatExactMoney(d.gross_amount, d.currency)} · 扣稅{' '}
+                        {formatExactMoney(d.tax_amount, d.currency)}
+                      </span>
+                    )}
+                    {cleanDividendNote(d.note) && (
+                      <span className="truncate max-w-full">{cleanDividendNote(d.note)}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
       {/* Friendly Confirmation Dialog */}

@@ -15,7 +15,15 @@
   body {
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
     overflow-x: hidden;
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
   }
   /* 鍵盤操作可見焦點 */
   :focus-visible {
@@ -57,16 +65,16 @@
   }
   /* KPI 卡片 */
   .kpi-card {
-    @apply card p-4 sm:p-5 min-w-0 flex flex-col;
+    @apply card p-3.5 sm:p-5 min-w-0 flex flex-col;
   }
   .kpi-label {
-    @apply flex items-center justify-between gap-2 text-xs font-medium text-slate-500 dark:text-slate-400;
+    @apply flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400;
   }
   .kpi-value {
-    @apply mt-2 text-xl sm:text-2xl font-bold tabular-nums tracking-tight truncate;
+    @apply mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums tracking-tight truncate;
   }
   .kpi-sub {
-    @apply mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums;
+    @apply mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate;
   }
   /* 頁面標題 */
   .page-title {
@@ -81,10 +89,15 @@
   }
   /* 分段切換（Segmented control） */
   .seg {
-    @apply inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs;
+    @apply inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .seg::-webkit-scrollbar {
+    display: none;
   }
   .seg-btn {
-    @apply rounded-md px-2.5 py-1 font-medium transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white;
+    @apply shrink-0 rounded-md px-2.5 py-1.5 sm:py-1 font-medium transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white;
   }
   .seg-btn-active {
     @apply bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm hover:text-blue-600 dark:hover:text-blue-400;
@@ -236,6 +249,14 @@ html[data-appearance="rose"] [class~="border-blue-500"] {
 /* 支援 iPhone 瀏海 / 底部手勢區 */
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {

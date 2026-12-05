@@ -205,11 +205,11 @@ export const DashboardPage: React.FC = () => {
           <h1 className="page-title">總覽儀表板</h1>
           <p className="page-subtitle">台股與美股資產、槓桿風險與損益一覽</p>
         </div>
-        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">匯率 USD/TWD {fx.toFixed(2)}</span>
+        <span className="hidden lg:inline text-xs text-slate-500 dark:text-slate-400 tabular-nums">匯率 USD/TWD {fx.toFixed(2)}</span>
       </div>
 
       {/* 5 Core KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 2xl:grid-cols-5 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-6 2xl:grid-cols-5 gap-2.5 sm:gap-4">
         <div className="kpi-card lg:col-span-2 2xl:col-span-1">
           <div className="kpi-label">
             <span>總持倉市值</span>
@@ -279,7 +279,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="kpi-card sm:col-span-2 lg:col-span-3 2xl:col-span-1">
+        <div className="kpi-card col-span-2 lg:col-span-3 2xl:col-span-1">
           <div className="kpi-label">
             <div className="flex items-center gap-1.5 min-w-0">
               <span>今日損益</span>
@@ -453,7 +453,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="h-72 sm:h-80 w-full">
+        <div className="h-60 sm:h-80 w-full">
           {isHistoryChartLoading ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
               <Loader2 className="h-5 w-5 animate-spin text-blue-500" />

@@ -396,74 +396,73 @@ export const LeveragePage: React.FC = () => {
       </div>
 
       {/* 4 Core Leverage KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>融資整戶維持率</span>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${curMarginMeta.badgeClass}`}>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="card p-3.5 sm:p-5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">融資整戶維持率</span>
+            <span className={`shrink-0 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-semibold ${curMarginMeta.badgeClass}`}>
               {curMarginMeta.label}
             </span>
           </div>
-          <div className={`mt-2 text-2xl font-bold tabular-nums ${curMarginMeta.textClass}`}>
+          <div className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums ${curMarginMeta.textClass}`}>
             {risk.margin_maintenance_ratio !== null ? `${risk.margin_maintenance_ratio.toFixed(2)}%` : '無融資'}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {risk.margin_buffer_to_130_pct !== null
               ? `距 130% 追繳尚可承受跌 ${risk.margin_buffer_to_130_pct.toFixed(1)}%`
               : '目前無融資借款部位'}
           </div>
         </div>
 
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>股票質押維持率</span>
+        <div className="card p-3.5 sm:p-5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">股票質押維持率</span>
             {risk.pledge_maintenance_ratio !== null ? (
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${curPledgeMeta.badgeClass}`}>
+              <span className={`shrink-0 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-semibold ${curPledgeMeta.badgeClass}`}>
                 {curPledgeMeta.label}
               </span>
             ) : (
-              <Shield className="h-4 w-4 text-purple-500" />
+              <Shield className="h-4 w-4 text-purple-500 shrink-0" />
             )}
           </div>
           <div
-            className={`mt-2 text-2xl font-bold tabular-nums ${
+            className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums ${
               risk.pledge_maintenance_ratio !== null ? curPledgeMeta.textClass : ''
             }`}
           >
             {risk.pledge_maintenance_ratio !== null ? `${risk.pledge_maintenance_ratio.toFixed(2)}%` : '無質押'}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {risk.pledge_buffer_to_130_pct !== null
               ? `質押借款 ${fmt(risk.total_pledge_loan_twd)} · 緩衝 ${risk.pledge_buffer_to_130_pct.toFixed(1)}%`
               : '目前無股票質押部位'}
           </div>
         </div>
 
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>總槓桿負債（含累計利息）</span>
-            <ShieldAlert className="h-4 w-4 text-amber-500" />
+        <div className="card p-3.5 sm:p-5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">總槓桿負債（含息）</span>
+            <ShieldAlert className="h-4 w-4 text-amber-500 shrink-0" />
           </div>
-          <div className="mt-2 text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+          <div className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400 truncate">
             {fmt(risk.total_liabilities_twd)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             融資 {fmt(risk.total_margin_loan_twd)} · 質押 {fmt(risk.total_pledge_loan_twd)} · 息{' '}
             {fmt(risk.total_accrued_interest_twd)}
           </div>
         </div>
 
-        <div className="card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>實質槓桿與年化利息拖累</span>
-            <Landmark className="h-4 w-4 text-indigo-500" />
+        <div className="card p-3.5 sm:p-5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">實質槓桿與利息拖累</span>
+            <Landmark className="h-4 w-4 text-indigo-500 shrink-0" />
           </div>
-          <div className="mt-2 text-2xl font-bold tabular-nums">
+          <div className="mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums">
             {risk.effective_leverage !== null ? `${risk.effective_leverage.toFixed(2)}x` : '1.00x'}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            月息 {fmt(risk.est_monthly_interest_twd)} · 年息約 {fmt(estAnnualInterest)}（{breakevenReturnPct.toFixed(2)}%
-            淨值）
+          <div className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            月息 {fmt(risk.est_monthly_interest_twd)} · 年息約 {fmt(estAnnualInterest)}（{breakevenReturnPct.toFixed(2)}%）
           </div>
         </div>
       </div>

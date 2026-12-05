@@ -192,8 +192,8 @@ export const BenchmarkPage: React.FC = () => {
       </div>
 
       {/* Benchmark Selector Bar */}
-      <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
           {PRESETS.map((p) => (
             <button
               key={p.symbol}
@@ -201,7 +201,7 @@ export const BenchmarkPage: React.FC = () => {
                 setSymbol(p.symbol)
                 setCustomInput('')
               }}
-              className={`rounded-xl px-3 py-1.5 text-xs font-medium transition border ${
+              className={`shrink-0 rounded-xl px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium transition border ${
                 symbol === p.symbol
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -212,8 +212,8 @@ export const BenchmarkPage: React.FC = () => {
           ))}
         </div>
 
-        <form onSubmit={applyCustom} className="flex items-center gap-2">
-          <div className="relative">
+        <form onSubmit={applyCustom} className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -225,10 +225,10 @@ export const BenchmarkPage: React.FC = () => {
                 setShowBenchSuggestions(true)
               }}
               placeholder="自訂代號或名稱 (如 QQQ, 0050, 台積電)"
-              className="w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs"
+              className="w-full sm:w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 py-1.5 text-xs"
             />
             {showBenchSuggestions && benchSuggestions.length > 0 && (
-              <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
+              <div className="absolute left-0 right-0 sm:left-auto sm:right-0 z-20 mt-1 sm:w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg overflow-hidden">
                 {benchSuggestions.map((s) => (
                   <button
                     key={`${s.symbol}-${s.market}`}
@@ -239,7 +239,7 @@ export const BenchmarkPage: React.FC = () => {
                       setSymbol(nextSym)
                       setShowBenchSuggestions(false)
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
+                    className="w-full flex items-center justify-between px-3 py-2.5 sm:py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-left"
                   >
                     <span className="truncate pr-2">
                       <strong className="font-semibold">{s.symbol}</strong>{' '}
@@ -257,7 +257,7 @@ export const BenchmarkPage: React.FC = () => {
           </div>
           <button
             type="submit"
-            className="rounded-xl bg-slate-800 dark:bg-slate-700 text-white px-3 py-1.5 text-xs font-medium hover:bg-slate-700"
+            className="shrink-0 rounded-xl bg-slate-800 dark:bg-slate-700 text-white px-3.5 py-2 sm:py-1.5 text-xs font-medium hover:bg-slate-700 active:scale-95 transition"
           >
             套用
           </button>
@@ -270,61 +270,63 @@ export const BenchmarkPage: React.FC = () => {
       </div>
 
       {/* 4 Core KPI Comparison Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="card p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="card p-3.5 sm:p-5 min-w-0">
+          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
             我的投資組合（不含息）
           </div>
-          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
+          <div className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
             {data ? formatPct(data.portfolio_period_return_pct) : '—'}
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-            期末總值 {data ? fmt(data.portfolio_final_value_twd) : '—'} · XIRR{' '}
+          <div className="mt-1 sm:mt-1.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+            期末 {data ? fmt(data.portfolio_final_value_twd) : '—'} · XIRR{' '}
             {fmtOptPct(data?.portfolio_xirr_pct, true)}
           </div>
         </div>
 
-        <div className="card p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-            影子投組：{data?.benchmark_name || symbol}
+        <div className="card p-3.5 sm:p-5 min-w-0">
+          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+            影子：{data?.benchmark_name || symbol}
           </div>
-          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.benchmark_period_return_pct ?? 0)}`}>
+          <div className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate ${pnlText(data?.benchmark_period_return_pct ?? 0)}`}>
             {data ? formatPct(data.benchmark_period_return_pct) : '—'}
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-            模擬總值 {data ? fmt(data.shadow_final_value_twd) : '—'} · XIRR{' '}
+          <div className="mt-1 sm:mt-1.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+            模擬 {data ? fmt(data.shadow_final_value_twd) : '—'} · XIRR{' '}
             {fmtOptPct(data?.shadow_xirr_pct, true)}
           </div>
         </div>
 
-        <div className="card p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">實質超額損益 & Alpha</div>
-          <div className={`mt-2 text-2xl font-bold tabular-nums ${pnlText(data?.excess_value_twd ?? 0)}`}>
+        <div className="card p-3.5 sm:p-5 min-w-0">
+          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">實質超額損益 & Alpha</div>
+          <div className={`mt-1.5 sm:mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate ${pnlText(data?.excess_value_twd ?? 0)}`}>
             {data ? fmt(data.excess_value_twd, true) : '—'}
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="mt-1 sm:mt-1.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
             Alpha{' '}
             <strong className={pnlText(data?.alpha_pct ?? 0)}>
               {data ? formatPct(data.alpha_pct) : '—'}
             </strong>
-            {data ? (data.excess_value_twd >= 0 ? ' · 勝過同期買基準' : ' · 落後同期買基準') : ''}
+            <span className="hidden sm:inline">
+              {data ? (data.excess_value_twd >= 0 ? ' · 勝過同期買基準' : ' · 落後同期買基準') : ''}
+            </span>
           </div>
         </div>
 
-        <div className="card p-5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">最大回撤對比 (Max Drawdown)</div>
-          <div className="mt-2 flex items-baseline gap-2 tabular-nums">
-            <span className="text-2xl font-bold text-amber-500">
+        <div className="card p-3.5 sm:p-5 min-w-0">
+          <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">最大回撤 (MDD)</div>
+          <div className="mt-1.5 sm:mt-2 flex flex-wrap items-baseline gap-1.5 sm:gap-2 tabular-nums">
+            <span className="text-lg sm:text-2xl font-bold text-amber-500">
               {data ? `${data.portfolio_max_drawdown_pct.toFixed(2)}%` : '—'}
             </span>
-            <span className="text-xs text-slate-400">
+            <span className="text-[11px] sm:text-xs text-slate-400">
               vs {data ? `${data.benchmark_max_drawdown_pct.toFixed(2)}%` : '—'}
             </span>
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="mt-1 sm:mt-1.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
             {data
-              ? `${betterMdd ? '回撤控制優於基準' : '回撤幅度大於基準'}${data.cash_flow_events_count > 0 ? ` · 鏡像 ${data.cash_flow_events_count} 筆資金流` : ''}`
-              : '衡量區間內最大高點跌幅'}
+              ? `${betterMdd ? '回撤優於基準' : '回撤大於基準'}${data.cash_flow_events_count > 0 ? ` · ${data.cash_flow_events_count} 筆資金流` : ''}`
+              : '區間最大高點跌幅'}
           </div>
         </div>
       </div>
@@ -384,7 +386,7 @@ export const BenchmarkPage: React.FC = () => {
           <div className="mb-2" />
         )}
 
-        <div className="h-80 sm:h-96">
+        <div className="h-64 sm:h-96">
           {isChartLoading ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-sm text-slate-400">
               <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
