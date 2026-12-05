@@ -35,6 +35,21 @@ const isStatsGranularity = (v: unknown): v is 'monthly' | 'yearly' =>
   v === 'monthly' || v === 'yearly'
 const PIE_COLORS = ['#3B82F6', '#8B5CF6', '#EC4899', '#F59E0B', '#06B6D4', '#EF4444', '#10B981', '#6366F1', '#14B8A6', '#F97316', '#64748B']
 
+const WEEKDAY_ZH = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'] as const
+
+function formatSessionDateBadge(dateStr: string): string {
+  const parts = dateStr.split('-').map(Number)
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateStr
+  const d = new Date(parts[0], parts[1] - 1, parts[2])
+  const now = new Date()
+  const isToday =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  if (isToday) return dateStr
+  return `${dateStr} (${WEEKDAY_ZH[d.getDay()]})`
+}
+
 export const DashboardPage: React.FC = () => {
   const { theme } = useTheme()
   const {
@@ -270,7 +285,7 @@ export const DashboardPage: React.FC = () => {
               <span>今日損益</span>
               {summary.day_change_date && (
                 <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-                  {summary.day_change_date}
+                  {formatSessionDateBadge(summary.day_change_date)}
                 </span>
               )}
             </div>

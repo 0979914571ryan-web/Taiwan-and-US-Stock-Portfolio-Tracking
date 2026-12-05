@@ -568,6 +568,72 @@ def test_avg_cost_multi_decimals_excludes_fees():
     assert h.total_cost_twd == pytest.approx(304270.0)
 
 
+def test_resolve_effective_tw_session_date_skips_weekends_premarket_and_holidays():
+    """On weekends, pre-market, or Taiwan holidays, effective session date rolls back to Friday / last trading day."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from app.services.portfolio_builder import resolve_effective_tw_session_date
+
+    tz = ZoneInfo("Asia/Taipei")
+    # Saturday & Sunday -> Friday 2026-12-04
+    assert resolve_effective_tw_session_date(datetime(2026, 12, 5, 14, 0, tzinfo=tz)) == date(2026, 12, 4)
+    assert resolve_effective_tw_session_date(datetime(2026, 12, 6, 10, 30, tzinfo=tz)) == date(2026, 12, 4)
+    # Monday before 09:00 -> Friday 2026-12-04; after 09:00 -> Monday 2026-12-07
+    assert resolve_effective_tw_session_date(datetime(2026, 12, 7, 8, 30, tzinfo=tz)) == date(2026, 12, 4)
+    assert resolve_effective_tw_session_date(datetime(2026, 12, 7, 9, 5, tzinfo=tz)) == date(2026, 12, 7)
+    # Fixed Taiwan holiday (New Year's Day 2026-01-01 Thu) -> 2025-12-31 Wed
+    assert resolve_effective_tw_session_date(datetime(2026, 1, 1, 11, 0, tzinfo=tz)) == date(2025, 12, 31)
+    # Custom non-trading weekday (e.g. typhoon closure 2026-07-10 Fri) -> 2026-07-09 Thu
+    assert resolve_effective_tw_session_date(
+        datetime(2026, 7, 10, 13, 0, tzinfo=tz),
+        tw_non_trading_dates={date(2026, 7, 10)},
+    ) == date(2026, 7, 9)
+
+
+def test_yfinance_provider_enriches_flat_twse_weekend_quote(monkeypatch):
+    """When TWSE MIS returns price == prev_close on weekends/holidays, backfill prev_close from yfinance while keeping Chinese name."""
+    from datetime import datetime
+    from app.services.market_data import QuoteData, TwseTpexFallbackProvider, YFinanceMarketDataProvider
+
+    provider = YFinanceMarketDataProvider(ttl_seconds=60)
+    now = datetime(2026, 12, 5, 11, 0)
+
+    monkeypatch.setattr(
+        TwseTpexFallbackProvider,
+        "fetch_tw_quotes",
+        lambda self, syms: {
+            "2330": QuoteData(
+                symbol="2330",
+                price=2260.0,
+                prev_close=2260.0,
+                currency="TWD",
+                updated_at=now,
+                source="twse_tpex",
+                company_name="台積電",
+            )
+        },
+    )
+    monkeypatch.setattr(
+        YFinanceMarketDataProvider,
+        "_fetch_single_yf_quote",
+        lambda self, sym, mkt: QuoteData(
+            symbol="2330",
+            price=2260.0,
+            prev_close=2315.0,
+            currency="TWD",
+            updated_at=now,
+            source="yfinance",
+            company_name="",
+        ),
+    )
+
+    quotes, _, _ = provider.get_quotes([("2330", "TW")], force_refresh=True)
+    assert quotes["2330"].price == pytest.approx(2260.0)
+    assert quotes["2330"].prev_close == pytest.approx(2315.0)
+    assert quotes["2330"].company_name == "台積電"
+
+
+
 
 
 

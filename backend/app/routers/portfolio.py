@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_effective_user
 from app.database import SessionLocal, get_db
-from app.models import Account, Dividend, Transaction, User
+from app.models import Account, Dividend, MarketPriceCache, Transaction, User
 from app.routers.settings import get_user_preferences
 from app.schemas import (
     BenchmarkResponse,
@@ -192,10 +192,9 @@ def get_portfolio_summary(
     margin_dates = [
         t.trade_date for t in txs if t.market.upper() == "TW" and t.tx_type.startswith("MARGIN")
     ]
-    tw_holidays, max_tw_cal_date = (
-        load_tw_non_trading_dates(db, provider=provider, start_date=min(margin_dates), end_date=today)
-        if margin_dates
-        else (set(), None)
+    cal_start = min(margin_dates) if margin_dates else (today - timedelta(days=14))
+    tw_holidays, max_tw_cal_date = load_tw_non_trading_dates(
+        db, provider=provider, start_date=cal_start, end_date=today
     )
 
     state = compute_accounting_state(
@@ -219,8 +218,39 @@ def get_portfolio_summary(
             seen.add(sym)
 
     quotes, usd_twd, updated_at = provider.get_quotes(symbols_with_market, force_refresh=force_refresh)
-    effective_session_date = resolve_effective_tw_session_date()
+    effective_session_date = resolve_effective_tw_session_date(tw_non_trading_dates=tw_holidays)
     us_opened_today = is_us_regular_session_opened(effective_session_date)
+
+    # DB historical fallback: if any quote still has price == prev_close (e.g. TWSE MIS on weekends/holidays
+    # when yfinance was transiently unavailable), backfill prev_close from MarketPriceCache so Friday's
+    # session P&L is still displayed accurately.
+    flat_syms = [
+        sym
+        for sym, _ in symbols_with_market
+        if sym in quotes and quotes[sym].price > 0 and abs(quotes[sym].price - quotes[sym].prev_close) <= 1e-6
+    ]
+    if flat_syms:
+        recent_rows = (
+            db.query(MarketPriceCache.symbol, MarketPriceCache.price_date, MarketPriceCache.close_price)
+            .filter(
+                MarketPriceCache.symbol.in_(flat_syms),
+                MarketPriceCache.price_date >= effective_session_date - timedelta(days=14),
+                MarketPriceCache.price_date <= effective_session_date,
+            )
+            .order_by(MarketPriceCache.symbol.asc(), MarketPriceCache.price_date.desc())
+            .all()
+        )
+        by_sym_closes: Dict[str, List[Tuple[date, float]]] = {}
+        for r_sym, r_date, r_close in recent_rows:
+            if r_close and r_close > 0:
+                by_sym_closes.setdefault(r_sym, []).append((r_date, float(r_close)))
+        for sym in flat_syms:
+            closes = by_sym_closes.get(sym, [])
+            if len(closes) >= 2 and abs(closes[0][1] - quotes[sym].price) <= 1e-4:
+                prior_close = closes[1][1]
+                if prior_close > 0 and abs(prior_close - quotes[sym].price) > 1e-6:
+                    quotes[sym].prev_close = prior_close
+
     return build_portfolio_summary(
         accounts=accounts,
         state=state,

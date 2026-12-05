@@ -743,15 +743,19 @@ class YFinanceMarketDataProvider(MarketDataProvider):
                     except Exception:
                         pass
 
-                    if price is None or prev_close is None:
+                    if price is None or prev_close is None or abs(price - prev_close) <= 1e-6:
                         hist = ticker.history(period="5d", auto_adjust=False)
                         if hist is not None and not hist.empty and "Close" in hist.columns:
                             closes = hist["Close"].dropna()
                             if not closes.empty:
-                                if price is None:
+                                if price is None or price <= 0:
                                     price = float(closes.iloc[-1])
-                                if prev_close is None:
-                                    prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else price
+                                if len(closes) >= 2 and (prev_close is None or abs(price - prev_close) <= 1e-6):
+                                    cand_prev = float(closes.iloc[-2])
+                                    if cand_prev > 0 and abs(price - cand_prev) > 1e-6:
+                                        prev_close = cand_prev
+                                elif prev_close is None:
+                                    prev_close = price
 
                     if price is not None and price > 0:
                         company_name = self._resolve_company_name_yf(sym, ticker)
@@ -836,6 +840,16 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             for sym, q in tw_quotes.items():
                 if q.company_name:
                     self._name_cache[sym] = q.company_name
+                # On weekends, Taiwan holidays, or pre-market (00:00-08:59 TWT), TWSE/TPEX MIS
+                # returns z='-' and sets price == prev_close (the latest session's close).
+                # Enrich with yfinance fast_info/5d history so Friday's close vs Thursday's close
+                # is preserved for holiday/weekend "今日損益".
+                if abs(q.price - q.prev_close) <= 1e-6:
+                    yf_q = self._fetch_single_yf_quote(sym, "TW")
+                    if yf_q is not None and yf_q.price > 0 and abs(yf_q.price - yf_q.prev_close) > 1e-6:
+                        if not yf_q.company_name and q.company_name:
+                            yf_q.company_name = q.company_name
+                        q = yf_q
                 self._quote_cache[sym] = (now_ts, q)
                 results[sym] = q
             for sym, mkt in to_fetch:

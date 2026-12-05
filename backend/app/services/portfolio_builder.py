@@ -32,7 +32,7 @@ from app.services.accounting import (
 )
 from app.services.margin import calculate_accrued_interest, compute_leverage_risk
 from app.services.market_data import QuoteData, resolve_known_company_name
-from app.services.tw_calendar import calculate_margin_interest_days
+from app.services.tw_calendar import TW_FIXED_HOLIDAYS_MD, calculate_margin_interest_days
 
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
@@ -168,17 +168,26 @@ def is_us_regular_session_opened(
     return False
 
 
-def resolve_effective_tw_session_date(now_tw: Optional[datetime] = None) -> date:
+def resolve_effective_tw_session_date(
+    now_tw: Optional[datetime] = None,
+    tw_non_trading_dates: Optional[Set[date]] = None,
+) -> date:
     """
-    Determine the active Taiwan trading session date:
-    - Mon-Fri 09:00..23:59 TWT -> today
-    - Mon-Fri 00:00..08:59 TWT or weekends -> previous weekday
+    Determine the active or latest completed Taiwan trading session date:
+    - Mon-Fri 09:00..23:59 TWT (on a trading day) -> today
+    - Mon-Fri 00:00..08:59 TWT, weekends (Sat/Sun), or Taiwan holidays -> latest prior trading day (e.g. Friday)
     """
     if now_tw is None:
         now_tw = datetime.now(ZoneInfo("Asia/Taipei"))
     d = now_tw.date()
     if d.weekday() >= 5 or now_tw.hour < 9:
-        return prev_weekday(d)
+        d = prev_weekday(d)
+    holidays = tw_non_trading_dates or set()
+    for _ in range(15):
+        if d.weekday() >= 5 or d in holidays or (d.month, d.day) in TW_FIXED_HOLIDAYS_MD:
+            d = prev_weekday(d)
+        else:
+            break
     return d
 
 

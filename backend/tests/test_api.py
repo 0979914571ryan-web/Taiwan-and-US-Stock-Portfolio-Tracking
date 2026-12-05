@@ -1401,3 +1401,86 @@ def test_public_launch_security_headers_and_ai_daily_quota(client: TestClient, m
     r_a2 = client.post("/api/transactions/import/ai-parse", data={"raw_text": sample_text, "use_ai": "true"}, headers=admin_headers)
     assert r_a1.status_code == 200
     assert r_a2.status_code == 200
+
+
+def test_weekend_summary_displays_friday_session_day_change_with_db_fallback(client: TestClient, monkeypatch):
+    """On weekends/holidays when live quotes have price == prev_close, /summary backfills Friday vs Thursday close from DB cache."""
+    from zoneinfo import ZoneInfo
+    import app.routers.portfolio as portfolio_router
+    from app.models import MarketPriceCache
+    from app.services.portfolio_builder import resolve_effective_tw_session_date
+
+    r_setup = client.post("/api/auth/setup", json={"username": "weekend_user", "password": "password123"})
+    assert r_setup.status_code == 201
+    headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
+    acct = _create_broker(client, headers, name="假日測試券商")
+
+    r_tx = client.post(
+        "/api/transactions",
+        json={
+            "account_id": acct["id"],
+            "trade_date": "2026-12-01",
+            "tx_type": "BUY",
+            "symbol": "2330",
+            "quantity": 1000,
+            "price": 2200,
+        },
+        headers=headers,
+    )
+    assert r_tx.status_code == 201
+
+    # Seed Thursday (2026-12-03: 2315) and Friday (2026-12-04: 2260) closes in MarketPriceCache
+    db_gen = app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    try:
+        db.add_all(
+            [
+                MarketPriceCache(symbol="^TWII", price_date=date(2026, 12, 3), close_price=23000.0),
+                MarketPriceCache(symbol="^TWII", price_date=date(2026, 12, 4), close_price=22800.0),
+                MarketPriceCache(symbol="2330", price_date=date(2026, 12, 3), close_price=2315.0),
+                MarketPriceCache(symbol="2330", price_date=date(2026, 12, 4), close_price=2260.0),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(
+        MockMarketDataProvider,
+        "get_benchmark_history",
+        lambda self, db, sym, s, e: {date(2026, 12, 3): 23000.0, date(2026, 12, 4): 22800.0},
+    )
+
+    # Simulate Saturday 2026-12-05 15:00 Taipei time
+    sat_tw = datetime(2026, 12, 5, 15, 0, tzinfo=ZoneInfo("Asia/Taipei"))
+    monkeypatch.setattr(portfolio_router, "today_taipei", lambda: date(2026, 12, 5))
+    monkeypatch.setattr(
+        portfolio_router,
+        "resolve_effective_tw_session_date",
+        lambda tw_non_trading_dates=None: resolve_effective_tw_session_date(sat_tw, tw_non_trading_dates),
+    )
+
+    # Simulate flat weekend quote (price == prev_close == 2260.0)
+    def flat_weekend_quotes(self, symbols_with_market, force_refresh=False):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        res = {}
+        for sym, mkt in symbols_with_market:
+            res[sym] = QuoteData(
+                symbol=sym,
+                price=2260.0,
+                prev_close=2260.0,
+                currency="TWD" if mkt == "TW" else "USD",
+                updated_at=now,
+                source="twse_tpex",
+            )
+        return res, 32.0, now
+
+    monkeypatch.setattr(MockMarketDataProvider, "get_quotes", flat_weekend_quotes)
+
+    r_sum = client.get("/api/portfolio/summary", headers=headers)
+    assert r_sum.status_code == 200, r_sum.text
+    body = r_sum.json()
+    assert body["day_change_date"] == "2026-12-04"
+    assert body["day_change_twd"] == pytest.approx(-55000.0)
+    assert body["holdings"][0]["day_change_twd"] == pytest.approx(-55000.0)
+
