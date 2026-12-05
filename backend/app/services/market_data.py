@@ -46,6 +46,32 @@ def is_tw_symbol(symbol: str) -> bool:
     return bool(_TW_SYMBOL_RE.match(sym))
 
 
+def is_tw_market_open(now: Optional[datetime] = None) -> bool:
+    """Return True during Taiwan regular trading session (Mon-Fri 09:00-13:30 Asia/Taipei)."""
+    dt = now or datetime.now(ZoneInfo("Asia/Taipei"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Asia/Taipei"))
+    else:
+        dt = dt.astimezone(ZoneInfo("Asia/Taipei"))
+    if dt.weekday() >= 5:
+        return False
+    mins = dt.hour * 60 + dt.minute
+    return 540 <= mins <= 815  # 09:00 to 13:35 (includes 13:30 closing match)
+
+
+def is_us_market_open(now: Optional[datetime] = None) -> bool:
+    """Return True during US regular trading session (Mon-Fri 09:30-16:00 America/New_York)."""
+    dt = now or datetime.now(ZoneInfo("America/New_York"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("America/New_York"))
+    else:
+        dt = dt.astimezone(ZoneInfo("America/New_York"))
+    if dt.weekday() >= 5:
+        return False
+    mins = dt.hour * 60 + dt.minute
+    return 570 <= mins <= 965  # 09:30 to 16:05 ET
+
+
 def _ensure_ascii_ca_bundle() -> None:
     """
     On Windows, libcurl (used by curl_cffi inside yfinance) fails with error 77
@@ -303,9 +329,14 @@ class MarketDataProvider(ABC):
 
 
 class TwseTpexFallbackProvider:
-    """Fallback live quote fetcher using Taiwan TWSE/TPEX public MIS API."""
+    """Live quote fetcher using Taiwan TWSE/TPEX public MIS API."""
 
     ENDPOINT = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Referer": "https://mis.twse.com.tw/stock/fibest.jsp",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+    }
 
     def fetch_tw_quotes(self, symbols: List[str]) -> Dict[str, QuoteData]:
         if not symbols:
@@ -324,7 +355,7 @@ class TwseTpexFallbackProvider:
 
         try:
             ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
-            with httpx.Client(timeout=6.0, verify=ca_bundle) as client:
+            with httpx.Client(timeout=6.0, verify=ca_bundle, headers=self.HEADERS) as client:
                 for i in range(0, len(symbols), chunk_size):
                     batch = symbols[i : i + chunk_size]
                     clean_codes = []
@@ -415,13 +446,68 @@ class TwseTpexFallbackProvider:
         return names
 
 
+class FinnhubUsProvider:
+    """Real-time US quote fetcher using Finnhub `/api/v1/quote` during US market hours."""
+
+    ENDPOINT = "https://finnhub.io/api/v1/quote"
+
+    def __init__(self, api_key: str = ""):
+        self.api_key = (api_key or "").strip()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.api_key)
+
+    def fetch_us_quotes(self, symbols: List[str]) -> Dict[str, QuoteData]:
+        if not self.enabled or not symbols:
+            return {}
+        results: Dict[str, QuoteData] = {}
+        ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+        try:
+            with httpx.Client(timeout=5.0, verify=ca_bundle) as client:
+                for raw_sym in symbols:
+                    sym = raw_sym.strip().upper()
+                    if not sym or sym.startswith("^") or "=" in sym:
+                        continue
+                    # Finnhub uses dot notation for share classes (e.g. BRK.B instead of BRK-B)
+                    fh_sym = sym.replace("-", ".")
+                    try:
+                        resp = client.get(
+                            self.ENDPOINT,
+                            params={"symbol": fh_sym, "token": self.api_key},
+                        )
+                        if resp.status_code == 429:
+                            logger.warning("Finnhub rate limit hit; falling back to yfinance")
+                            break
+                        if resp.status_code != 200:
+                            continue
+                        data = resp.json() or {}
+                        price = float(data.get("c") or 0)
+                        prev_close = float(data.get("pc") or 0)
+                        if math.isfinite(price) and price > 0:
+                            results[sym] = QuoteData(
+                                symbol=sym,
+                                price=price,
+                                prev_close=prev_close if (math.isfinite(prev_close) and prev_close > 0) else price,
+                                currency="USD",
+                                updated_at=_utcnow(),
+                                source="finnhub",
+                                company_name=resolve_known_company_name(sym),
+                            )
+                    except Exception as sym_exc:
+                        logger.debug("Finnhub quote error for %s: %s", sym, sym_exc)
+        except Exception as exc:
+            logger.warning("Finnhub HTTP client error: %s", exc)
+        return results
+
+
 class YFinanceMarketDataProvider(MarketDataProvider):
-    """Primary MarketDataProvider powered by yfinance with TTL quote cache & DB historical cache."""
+    """Primary MarketDataProvider powered by TWSE MIS + Finnhub live intraday + yfinance fallback & history."""
 
     FX_TICKER = "USDTWD=X"
     DEFAULT_USD_TWD = 32.2
 
-    def __init__(self, ttl_seconds: Optional[int] = None):
+    def __init__(self, ttl_seconds: Optional[int] = None, finnhub_api_key: Optional[str] = None):
         settings = get_settings()
         self.ttl_seconds = ttl_seconds if ttl_seconds is not None else settings.quote_cache_ttl_seconds
         self._quote_cache: Dict[str, Tuple[float, QuoteData]] = {}
@@ -436,6 +522,12 @@ class YFinanceMarketDataProvider(MarketDataProvider):
         # Cooldown for yfinance history sync per (cache_key, end_date) -> (sync_ts, had_data)
         self._hist_sync_ts: Dict[Tuple[str, date], Tuple[float, bool]] = {}
         self._tw_fallback = TwseTpexFallbackProvider()
+        resolved_fh_key = (
+            finnhub_api_key
+            if finnhub_api_key is not None
+            else (settings.finnhub_api_key or os.environ.get("FINNHUB_API_KEY", ""))
+        )
+        self._us_finnhub = FinnhubUsProvider(resolved_fh_key)
         self._yf_lock = threading.Lock()
         # Full TW listed + OTC directory cache: (loaded_ts, list_of_items, succeeded)
         self._tw_catalog_cache: Optional[Tuple[float, List[Dict[str, object]], bool]] = None
@@ -831,20 +923,18 @@ class YFinanceMarketDataProvider(MarketDataProvider):
             else:
                 to_fetch.append((sym, mkt))
 
-        # For TW stocks/ETFs: fetch from official TWSE/TPEX MIS API FIRST (batch, ~0.2s, exact live/close price + Chinese name).
-        # Any TW symbols missed by TWSE/TPEX will fall through to yfinance fast_info below.
+        # 1. Taiwan stocks/ETFs: fetch from official TWSE/TPEX MIS API FIRST (batch, ~0.2s, ~5s real-time during TW open).
+        # During TW regular session, trust TWSE/TPEX MIS directly without overwriting with delayed yfinance;
+        # outside TW session (weekends/holidays/pre-market where MIS returns z='-' so price == prev_close),
+        # enrich with yfinance fast_info/5d history so last session's daily change is preserved.
+        tw_open = is_tw_market_open()
         tw_to_fetch = [sym for sym, mkt in to_fetch if mkt == "TW"]
-        remaining_fetch: List[Tuple[str, str]] = []
         if tw_to_fetch:
             tw_quotes = self._tw_fallback.fetch_tw_quotes(tw_to_fetch)
             for sym, q in tw_quotes.items():
                 if q.company_name:
                     self._name_cache[sym] = q.company_name
-                # On weekends, Taiwan holidays, or pre-market (00:00-08:59 TWT), TWSE/TPEX MIS
-                # returns z='-' and sets price == prev_close (the latest session's close).
-                # Enrich with yfinance fast_info/5d history so Friday's close vs Thursday's close
-                # is preserved for holiday/weekend "今日損益".
-                if abs(q.price - q.prev_close) <= 1e-6:
+                if not tw_open and abs(q.price - q.prev_close) <= 1e-6:
                     yf_q = self._fetch_single_yf_quote(sym, "TW")
                     if yf_q is not None and yf_q.price > 0 and abs(yf_q.price - yf_q.prev_close) > 1e-6:
                         if not yf_q.company_name and q.company_name:
@@ -852,13 +942,25 @@ class YFinanceMarketDataProvider(MarketDataProvider):
                         q = yf_q
                 self._quote_cache[sym] = (now_ts, q)
                 results[sym] = q
-            for sym, mkt in to_fetch:
-                if mkt != "TW" or sym not in results:
-                    remaining_fetch.append((sym, mkt))
-        else:
-            remaining_fetch = to_fetch
 
-        # Fetch US stocks & any TW symbols missed by TWSE/TPEX via yfinance fast_info
+        # 2. US stocks/ETFs: during US regular market hours, prioritize Finnhub real-time API (when API key is set),
+        # and automatically fall back to yfinance for any symbol missed or when Finnhub is unconfigured/off-hours.
+        us_open = is_us_market_open()
+        us_to_fetch = [sym for sym, mkt in to_fetch if mkt == "US" and sym not in results]
+        if us_to_fetch and us_open and self._us_finnhub.enabled:
+            fh_quotes = self._us_finnhub.fetch_us_quotes(us_to_fetch)
+            for sym, q in fh_quotes.items():
+                if not q.company_name:
+                    q.company_name = self._name_cache.get(sym, "")
+                elif sym not in self._name_cache:
+                    self._name_cache[sym] = q.company_name
+                self._quote_cache[sym] = (now_ts, q)
+                results[sym] = q
+
+        # 3. Remaining symbols (US off-hours / Finnhub fallback / any TW symbol missed by MIS) -> yfinance
+        remaining_fetch: List[Tuple[str, str]] = [
+            (sym, mkt) for sym, mkt in to_fetch if sym not in results
+        ]
         for sym, mkt in remaining_fetch:
             q = self._fetch_single_yf_quote(sym, mkt)
             if q is not None:

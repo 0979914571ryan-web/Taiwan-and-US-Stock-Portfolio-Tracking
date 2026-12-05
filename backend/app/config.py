@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     ai_base_url: str = ""
     gemini_api_key: str = ""
     openai_api_key: str = ""
+    finnhub_api_key: str = ""
 
     @property
     def is_production(self) -> bool:
