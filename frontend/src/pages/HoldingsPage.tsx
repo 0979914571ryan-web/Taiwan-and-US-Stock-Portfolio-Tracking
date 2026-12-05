@@ -100,8 +100,8 @@ export const HoldingsPage: React.FC = () => {
       </div>
 
       {/* Filters & Sort */}
-      <div className="card p-4 flex flex-wrap gap-3">
-        <div className="relative flex-1 min-w-[180px]">
+      <div className="card p-3 sm:p-4 flex flex-col md:flex-row md:flex-wrap gap-2.5 sm:gap-3">
+        <div className="relative flex-1 md:min-w-[200px]">
           <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -111,36 +111,38 @@ export const HoldingsPage: React.FC = () => {
             className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 py-2 text-sm"
           />
         </div>
-        <select
-          value={marketFilter}
-          onChange={(e) => setMarketFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-        >
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ALL">台美股全部</option>
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="TW">台股 (TW)</option>
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="US">美股 (US)</option>
-        </select>
-        <select
-          value={posFilter}
-          onChange={(e) => setPosFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-        >
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ALL">全部部位</option>
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="CASH">現股</option>
-          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="MARGIN">融資</option>
-        </select>
-        <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm">
-          <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+        <div className="grid grid-cols-3 md:flex gap-2 md:gap-2.5">
           <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className="bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+            value={marketFilter}
+            onChange={(e) => setMarketFilter(e.target.value)}
+            className="w-full md:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 sm:px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
           >
-            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="mv_desc">依市值高→低</option>
-            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="pnl_desc">依損益高→低</option>
-            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ret_desc">依報酬率高→低</option>
-            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="day_desc">依今日漲跌高→低</option>
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ALL">台美股全部</option>
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="TW">台股 (TW)</option>
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="US">美股 (US)</option>
           </select>
+          <select
+            value={posFilter}
+            onChange={(e) => setPosFilter(e.target.value)}
+            className="w-full md:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 sm:px-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100"
+          >
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ALL">全部部位</option>
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="CASH">現股</option>
+            <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="MARGIN">融資</option>
+          </select>
+          <div className="inline-flex items-center gap-1 sm:gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 sm:px-3 py-2 text-xs sm:text-sm min-w-0">
+            <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0 hidden sm:block" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="w-full bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none truncate"
+            >
+              <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="mv_desc">依市值高→低</option>
+              <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="pnl_desc">依損益高→低</option>
+              <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="ret_desc">依報酬率高→低</option>
+              <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="day_desc">依今日漲跌高→低</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -313,35 +315,35 @@ export const HoldingsPage: React.FC = () => {
             </table>
           </div>
 
-          {/* Mobile Version A: Horizontally Scrollable Sticky-Left Watchlist */}
-          <div className="lg:hidden -mx-3 sm:-mx-4 border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131C31]">
+          {/* Mobile & Tablet Version A: Horizontally Scrollable Sticky-Left Watchlist */}
+          <div className="lg:hidden -mx-3 sm:-mx-4 md:mx-0 border-y md:border md:rounded-2xl md:overflow-hidden md:shadow-sm border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131C31]">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[590px] border-separate border-spacing-0">
+              <table className="w-full min-w-[580px] md:min-w-full border-separate border-spacing-0">
                 <thead>
-                  <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] leading-tight font-semibold text-slate-500 dark:text-slate-400">
-                    <th className="sticky left-0 z-20 w-[106px] min-w-[106px] max-w-[106px] bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 pr-1 py-1.5 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)]">
-                      標的
+                  <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] md:text-[11px] leading-tight font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="sticky left-0 z-20 w-[104px] min-w-[104px] max-w-[104px] md:w-[144px] md:min-w-[144px] md:max-w-[164px] bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 md:pl-3.5 pr-1 py-1.5 md:py-2 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)] md:shadow-none">
+                      公司
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 md:py-2 text-right whitespace-nowrap">
                       今日損益
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                      現價<br />漲跌幅
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 md:py-2 text-right whitespace-nowrap">
+                      現價 /<br />漲跌幅
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
-                      未實現<br />報酬率
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 md:py-2 text-right whitespace-nowrap">
+                      凈利潤 /<br />報酬率
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 md:py-2 text-right whitespace-nowrap">
                       股數
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 text-right whitespace-nowrap">
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 md:py-2 text-right whitespace-nowrap">
                       即時市值
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 text-right whitespace-nowrap">
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 md:py-2 text-right whitespace-nowrap">
                       買進均價
                     </th>
-                    <th className="border-b border-slate-200 dark:border-slate-800 pl-1.5 pr-2.5 py-1.5 text-right whitespace-nowrap">
-                      權重<br />狀態
+                    <th className="border-b border-slate-200 dark:border-slate-800 pl-1.5 pr-2.5 md:pr-3.5 py-1.5 md:py-2 text-right whitespace-nowrap">
+                      權重 / 狀態
                     </th>
                   </tr>
                 </thead>

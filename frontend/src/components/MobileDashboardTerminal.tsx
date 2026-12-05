@@ -174,15 +174,15 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
       >
         {/* Col 1 (Sticky): Symbol / Name */}
         <td
-          className={`sticky left-0 z-10 w-[96px] min-w-[96px] max-w-[104px] py-2 pr-1 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)] ${rowBgClass} ${
+          className={`sticky left-0 z-10 w-[96px] min-w-[96px] max-w-[104px] md:w-[144px] md:min-w-[144px] md:max-w-[164px] py-2 md:py-2.5 pr-1 md:pr-2 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)] md:shadow-none ${rowBgClass} ${
             !isTw
-              ? 'border-l-[3px] border-l-indigo-500 dark:border-l-indigo-400 pl-1.5'
-              : 'pl-2.5'
+              ? 'border-l-[3px] border-l-indigo-500 dark:border-l-indigo-400 pl-1.5 md:pl-2.5'
+              : 'pl-2.5 md:pl-3.5'
           }`}
         >
-          <div className="flex items-center gap-1 max-w-[90px]">
+          <div className="flex items-center gap-1 max-w-[90px] md:max-w-[136px]">
             <span
-              className={`text-[11.5px] font-bold truncate ${
+              className={`text-[11.5px] md:text-[13px] font-bold truncate ${
                 !isTw ? 'text-indigo-700 dark:text-indigo-300' : ''
               }`}
             >
@@ -274,62 +274,64 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
   }
 
   return (
-    <div className="lg:hidden -mx-3 sm:-mx-4 -mt-4 sm:-mt-6">
-      {/* 1. Relaxed Top Asset Header */}
-      <div className="px-3.5 py-3.5 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5">
-        <div className="min-w-0">
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-            淨資產 (Net Equity)
+    <div className="lg:hidden -mx-3 sm:-mx-4 -mt-4 sm:-mt-5 md:mx-0 md:mt-0 md:space-y-4">
+      {/* 1 & 2. Top Asset Header + 4-Column KPI Strip (Edge-to-edge on mobile, rounded card on tablet) */}
+      <div className="md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:overflow-hidden md:shadow-sm">
+        <div className="px-3.5 py-3.5 md:px-5 md:py-4 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="text-[10.5px] md:text-xs text-slate-500 dark:text-slate-400">
+              淨資產 (Net Equity)
+            </div>
+            <div className="text-[22px] md:text-[26px] font-extrabold tracking-tight tabular-nums leading-tight mt-1 truncate">
+              {fmt(summary.net_assets_twd)}
+            </div>
           </div>
-          <div className="text-[22px] font-extrabold tracking-tight tabular-nums leading-tight mt-1 truncate">
-            {fmt(summary.net_assets_twd)}
+          <div className="text-right shrink-0 tabular-nums">
+            <div className="text-[10.5px] md:text-xs text-slate-500 dark:text-slate-400">
+              今日損益 {sessionDateBadge}
+            </div>
+            <div className={`text-[15px] md:text-lg font-extrabold leading-tight mt-1 ${pnlText(summary.day_change_twd)}`}>
+              {fmtNoNtd(summary.day_change_twd, true)}{' '}
+              <span className="text-[11.5px] md:text-xs font-bold">{formatPct(summary.day_change_pct)}</span>
+            </div>
+            <div className="text-[10.5px] md:text-xs text-slate-500 dark:text-slate-400 mt-1">
+              台 <span className={`font-semibold ${pnlText(twDayChange)}`}>{fmtCompact(twDayChange, true)}</span>
+              {' · '}美 <span className={`font-semibold ${pnlText(usDayChange)}`}>{fmtCompact(usDayChange, true)}</span>
+            </div>
           </div>
         </div>
-        <div className="text-right shrink-0 tabular-nums">
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-            今日損益 {sessionDateBadge}
-          </div>
-          <div className={`text-[15px] font-extrabold leading-tight mt-1 ${pnlText(summary.day_change_twd)}`}>
-            {fmtNoNtd(summary.day_change_twd, true)}{' '}
-            <span className="text-[11.5px] font-bold">{formatPct(summary.day_change_pct)}</span>
-          </div>
-          <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-1">
-            台 <span className={`font-semibold ${pnlText(twDayChange)}`}>{fmtCompact(twDayChange, true)}</span>
-            {' · '}美 <span className={`font-semibold ${pnlText(usDayChange)}`}>{fmtCompact(usDayChange, true)}</span>
-          </div>
-        </div>
-      </div>
 
-      {/* 2. Relaxed 4-Column KPI Strip (Full Numerical Values) */}
-      <div className="grid grid-cols-4 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
-        <div className="px-1 py-2.5 text-center min-w-0">
-          <div className="text-[9.5px] text-slate-400 truncate">總持倉市值</div>
-          <div className="text-[11px] font-bold mt-1 leading-tight break-all">
-            {fmtNoNtd(summary.total_market_value_twd)}
+        {/* 2. Relaxed 4-Column KPI Strip (Full Numerical Values) */}
+        <div className="grid grid-cols-4 bg-white dark:bg-[#131C31] border-b md:border-b-0 border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
+          <div className="px-1 py-2.5 md:px-3 md:py-3.5 text-center min-w-0">
+            <div className="text-[9.5px] md:text-[11px] text-slate-400 truncate">總持倉市值</div>
+            <div className="text-[11px] md:text-sm font-bold mt-1 leading-tight break-all">
+              {fmtNoNtd(summary.total_market_value_twd)}
+            </div>
           </div>
-        </div>
-        <div className="px-1 py-2.5 text-center min-w-0">
-          <div className="text-[9.5px] text-slate-400 truncate">未實現淨利</div>
-          <div className={`text-[11px] font-bold mt-1 leading-tight break-all ${pnlText(summary.unrealized_pnl_twd)}`}>
-            {fmtNoNtd(summary.unrealized_pnl_twd, true)}
+          <div className="px-1 py-2.5 md:px-3 md:py-3.5 text-center min-w-0">
+            <div className="text-[9.5px] md:text-[11px] text-slate-400 truncate">未實現淨利</div>
+            <div className={`text-[11px] md:text-sm font-bold mt-1 leading-tight break-all ${pnlText(summary.unrealized_pnl_twd)}`}>
+              {fmtNoNtd(summary.unrealized_pnl_twd, true)}
+            </div>
           </div>
-        </div>
-        <div className="px-1 py-2.5 text-center min-w-0">
-          <div className="text-[9.5px] text-slate-400 truncate">總負債含息</div>
-          <div className="text-[11px] font-bold mt-1 leading-tight text-amber-600 dark:text-amber-400 break-all">
-            {fmtNoNtd(summary.total_liabilities_twd)}
+          <div className="px-1 py-2.5 md:px-3 md:py-3.5 text-center min-w-0">
+            <div className="text-[9.5px] md:text-[11px] text-slate-400 truncate">總負債含息</div>
+            <div className="text-[11px] md:text-sm font-bold mt-1 leading-tight text-amber-600 dark:text-amber-400 break-all">
+              {fmtNoNtd(summary.total_liabilities_twd)}
+            </div>
           </div>
-        </div>
-        <div className="px-1 py-2.5 text-center min-w-0">
-          <div className="text-[9.5px] text-slate-400 truncate">整戶維持率</div>
-          <div className={`text-[12px] font-bold mt-1 truncate ${maintColorClass}`}>
-            {primaryMaintRatio !== null ? `${primaryMaintRatio.toFixed(1)}%` : '無槓桿'}
+          <div className="px-1 py-2.5 md:px-3 md:py-3.5 text-center min-w-0">
+            <div className="text-[9.5px] md:text-[11px] text-slate-400 truncate">整戶維持率</div>
+            <div className={`text-[12px] md:text-sm font-bold mt-1 truncate ${maintColorClass}`}>
+              {primaryMaintRatio !== null ? `${primaryMaintRatio.toFixed(1)}%` : '無槓桿'}
+            </div>
           </div>
         </div>
       </div>
 
       {/* 3. Chart: Net Equity vs Total Market Value + Range Dropdown + Collapsible Toggle */}
-      <div className="px-3 py-2 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800">
+      <div className="px-3 py-2 md:px-5 md:py-3.5 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800 md:rounded-2xl md:border md:shadow-sm">
         <div className="flex items-center justify-between gap-2">
           {!chartCollapsed ? (
             <div className="flex items-center gap-1.5 min-w-0">
@@ -401,7 +403,7 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
               </div>
             )}
 
-            <div className="h-44 w-full">
+            <div className="h-44 md:h-60 w-full">
               {historyLoading ? (
                 <div className="h-full flex flex-col items-center justify-center gap-1.5 text-xs text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
@@ -474,9 +476,9 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
       </div>
 
       {/* 5. Horizontally Scrollable Sticky-Left Live Holdings Watchlist */}
-      <div>
-        <div className="px-3 py-1.5 bg-slate-100/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-          <strong className="text-[11px] text-slate-800 dark:text-slate-100 shrink-0">
+      <div className="md:rounded-2xl md:border md:border-slate-200 md:dark:border-slate-800 md:overflow-hidden md:shadow-sm">
+        <div className="px-3 md:px-4 py-1.5 md:py-2.5 bg-slate-100/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-[10px] md:text-xs text-slate-500 dark:text-slate-400">
+          <strong className="text-[11px] md:text-xs text-slate-800 dark:text-slate-100 shrink-0">
             即時持股 ({orderedHoldings.length})
           </strong>
           {hasPinnedMarketHolding && activeSession === 'TW' && (
@@ -499,10 +501,10 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
           </div>
         ) : (
           <div className="overflow-x-auto bg-white dark:bg-[#131C31]">
-            <table className="w-full min-w-[590px] border-separate border-spacing-0">
+            <table className="w-full min-w-[580px] md:min-w-full border-separate border-spacing-0">
               <thead>
-                <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
-                  <th className="sticky left-0 z-20 bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 pr-1 py-1.5 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)]">
+                <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] md:text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-tight">
+                  <th className="sticky left-0 z-20 bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 md:pl-3.5 pr-1 py-1.5 md:py-2 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)] md:shadow-none">
                     公司
                   </th>
                   <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">

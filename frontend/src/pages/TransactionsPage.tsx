@@ -258,14 +258,14 @@ export const TransactionsPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
         <div>
           <h1 className="page-title">交易紀錄與 AI 匯入</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             新增或匯入交易後即時以 FIFO 重算持倉、歷史曲線與配息紀錄
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
           {totalCount > 0 && (
             <button
               onClick={() =>
@@ -277,7 +277,7 @@ export const TransactionsPage: React.FC = () => {
                 })
               }
               disabled={deleteAllMut.isPending}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 px-3 py-2 text-xs sm:text-sm font-medium transition disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 px-3 py-2 text-xs sm:text-sm font-medium transition disabled:opacity-50"
             >
               <Trash2 className="h-4 w-4" />
               全部刪除
@@ -294,7 +294,7 @@ export const TransactionsPage: React.FC = () => {
                   setBulkMode(true)
                 }
               }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs sm:text-sm font-semibold transition ${
                 bulkMode
                   ? 'border-blue-500 bg-blue-600 text-white shadow-sm'
                   : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400'
@@ -306,7 +306,7 @@ export const TransactionsPage: React.FC = () => {
           )}
           <button
             onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/10 text-purple-600 dark:text-purple-300 hover:bg-purple-500/20 px-3.5 py-2 text-xs sm:text-sm font-semibold transition"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/10 text-purple-600 dark:text-purple-300 hover:bg-purple-500/20 px-3.5 py-2 text-xs sm:text-sm font-semibold transition"
           >
             <Sparkles className="h-4 w-4" />
             AI 匯入
@@ -316,7 +316,7 @@ export const TransactionsPage: React.FC = () => {
               setEditingTx(null)
               setFormOpen(true)
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm"
           >
             <Plus className="h-4 w-4" />
             新增交易
@@ -349,11 +349,11 @@ export const TransactionsPage: React.FC = () => {
       )}
 
       {/* Sub-tabs, Search & Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 text-xs">
+      <div className="flex flex-col md:flex-row md:flex-wrap md:items-center justify-between gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 md:inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 text-xs w-full md:w-auto">
           <button
             onClick={() => setSubTab('transactions')}
-            className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+            className={`rounded-lg px-3.5 py-1.5 font-medium transition text-center ${
               subTab === 'transactions' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -364,7 +364,7 @@ export const TransactionsPage: React.FC = () => {
               exitBulkMode()
               setSubTab('dividends')
             }}
-            className={`rounded-lg px-3.5 py-1.5 font-medium transition ${
+            className={`rounded-lg px-3.5 py-1.5 font-medium transition text-center ${
               subTab === 'dividends' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -372,15 +372,15 @@ export const TransactionsPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full md:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
             <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜尋代號、公司名稱、券商或日期..."
-              className="w-52 sm:w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-7 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              className="w-full sm:w-60 md:w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-7 py-2 sm:py-1.5 text-xs focus:border-blue-500 focus:outline-none"
             />
             {searchQuery && (
               <button
@@ -393,34 +393,36 @@ export const TransactionsPage: React.FC = () => {
             )}
           </div>
 
-          {subTab === 'transactions' && accounts.length > 1 && (
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
-            >
-              <option value="">全部券商</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={String(a.id)}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
-
           {subTab === 'transactions' && (
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
-            >
-              <option value="">全部類型</option>
-              {Object.entries(TX_TYPE_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
+            <div className={`grid ${accounts.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} sm:flex gap-2 w-full sm:w-auto`}>
+              {accounts.length > 1 && (
+                <select
+                  value={accountFilter}
+                  onChange={(e) => setAccountFilter(e.target.value)}
+                  className="w-full sm:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 sm:py-1.5 text-xs"
+                >
+                  <option value="">全部券商</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={String(a.id)}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="w-full sm:w-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 sm:py-1.5 text-xs"
+              >
+                <option value="">全部類型</option>
+                {Object.entries(TX_TYPE_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
       </div>
@@ -514,9 +516,9 @@ export const TransactionsPage: React.FC = () => {
                     <th className="px-3 py-3 text-right font-medium whitespace-nowrap">單價</th>
                     <th className="px-3 py-3 text-right font-medium whitespace-nowrap">股數</th>
                     <th className="px-3 py-3 text-right font-medium whitespace-nowrap">手續費</th>
-                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">證交稅</th>
-                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">當日匯率</th>
-                    <th className="px-3 py-3 text-right font-medium whitespace-nowrap">借款/折數</th>
+                    <th className="hidden xl:table-cell px-3 py-3 text-right font-medium whitespace-nowrap">證交稅</th>
+                    <th className="hidden xl:table-cell px-3 py-3 text-right font-medium whitespace-nowrap">當日匯率</th>
+                    <th className="hidden xl:table-cell px-3 py-3 text-right font-medium whitespace-nowrap">借款/折數</th>
                     <th className="px-3 py-3 text-right font-medium whitespace-nowrap">操作</th>
                   </tr>
                 </thead>
@@ -606,13 +608,13 @@ export const TransactionsPage: React.FC = () => {
                       <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
                         {t.fee > 0 ? formatExactMoney(t.fee, t.currency) : '—'}
                       </td>
-                      <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
+                      <td className="hidden xl:table-cell px-3 py-3 text-right text-slate-500 whitespace-nowrap">
                         {t.tax > 0 ? formatExactMoney(t.tax, t.currency) : '—'}
                       </td>
-                      <td className="px-3 py-3 text-right text-slate-500 whitespace-nowrap">
+                      <td className="hidden xl:table-cell px-3 py-3 text-right text-slate-500 whitespace-nowrap">
                         {t.currency === 'USD' ? formatExactNumber(t.fx_rate) : '—'}
                       </td>
-                      <td className="px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
+                      <td className="hidden xl:table-cell px-3 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
                         {t.loan_amount ? formatExactMoney(t.loan_amount, 'TWD') : ''}
                         {t.collateral_haircut ? `折數 ${formatExactNumber(t.collateral_haircut * 100)}%` : ''}
                         {!t.loan_amount && !t.collateral_haircut ? '—' : ''}

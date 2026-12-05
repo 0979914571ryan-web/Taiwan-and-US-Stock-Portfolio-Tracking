@@ -213,7 +213,7 @@ export const Layout: React.FC = () => {
       {/* Main Column */}
       <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B1120]/85 backdrop-blur-md px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 dark:border-slate-800/80 bg-white/85 dark:bg-[#0B1120]/85 backdrop-blur-md px-3 sm:px-4 md:px-6 lg:px-8 py-2.5 sm:py-3">
             <div className="flex items-center gap-2 min-w-0 lg:hidden">
               <BrandLogo size="sm" />
               <div className="min-w-0">
@@ -340,12 +340,12 @@ export const Layout: React.FC = () => {
         )}
 
         {/* Page Content */}
-        <main key={location.pathname} className="page-enter flex-1 min-w-0 px-3 sm:px-4 lg:px-8 py-4 sm:py-6 max-w-[1440px] w-full mx-auto">
+        <main key={location.pathname} className="page-enter flex-1 min-w-0 px-3 sm:px-4 md:px-6 lg:px-8 py-4 sm:py-5 md:py-6 max-w-[1440px] w-full mx-auto">
           <Outlet />
         </main>
 
         {/* Subtle Disclaimer Footer */}
-        <footer className="px-3 sm:px-4 lg:px-8 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500 border-t border-slate-200/60 dark:border-slate-800/60">
+        <footer className="px-3 sm:px-4 md:px-6 lg:px-8 py-3 text-center text-[11px] text-slate-400 dark:text-slate-500 border-t border-slate-200/60 dark:border-slate-800/60">
           本系統僅供個人投資紀錄與試算參考，不構成投資建議；報價取自公開資料源，實際金額以券商對帳單為準。
         </footer>
       </div>
@@ -353,9 +353,9 @@ export const Layout: React.FC = () => {
       {/* First-time user guide */}
       <OnboardingGuide />
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile & Tablet Bottom Navigation */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.35)]">
-        <div className={`grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'} h-16 safe-bottom box-content`}>
+        <div className={`grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'} max-w-2xl mx-auto h-16 md:h-[68px] safe-bottom box-content`}>
           {navItems.map(({ to, short, icon: Icon }) => (
             <NavLink
               key={to}

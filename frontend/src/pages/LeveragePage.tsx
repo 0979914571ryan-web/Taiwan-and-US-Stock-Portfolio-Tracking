@@ -853,9 +853,74 @@ export const LeveragePage: React.FC = () => {
 
       {/* Scenario Matrix Table */}
       {hasAnyLeverage && (
-        <div className="card p-4 sm:p-5 space-y-3">
+        <div className="card p-3.5 sm:p-5 space-y-3">
           <h2 className="text-base font-bold">大盤同步跌幅情境速查表</h2>
-          <div className="overflow-x-auto">
+
+          {/* Mobile Card List */}
+          <div className="md:hidden space-y-2 tabular-nums">
+            {scenarioRows.map((r) => {
+              const st = ratioStatus(r.worstRatio, alertThreshold)
+              const active = simMode === 'market' && marketShockPct === r.drop
+              return (
+                <button
+                  key={r.drop}
+                  type="button"
+                  onClick={() => {
+                    setSimMode('market')
+                    setMarketShockPct(r.drop)
+                  }}
+                  className={`w-full text-left rounded-xl border p-3 transition ${
+                    active
+                      ? 'border-blue-500 bg-blue-500/[0.08]'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-sm font-extrabold ${pnlText(r.drop)}`}>
+                        大盤 {r.drop}%
+                      </span>
+                      <span className={`text-xs font-semibold ${pnlText(r.lossTwd)}`}>
+                        {fmt(r.lossTwd, true)}
+                      </span>
+                    </div>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${st.badgeClass}`}>
+                      {st.label}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">融資維持率</span>
+                      <strong className={ratioStatus(r.mRatio, alertThreshold).textClass}>
+                        {r.mRatio !== null ? `${r.mRatio.toFixed(1)}%` : '—'}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">質押維持率</span>
+                      <strong className={ratioStatus(r.pRatio, alertThreshold).textClass}>
+                        {r.pRatio !== null ? `${r.pRatio.toFixed(1)}%` : '—'}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">130% 需補</span>
+                      <strong className="text-slate-700 dark:text-slate-200">
+                        {r.cashTo130 > 0 ? fmt(r.cashTo130) : '—'}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">160% 需補</span>
+                      <strong className="text-slate-600 dark:text-slate-300">
+                        {r.cashTo160 > 0 ? fmt(r.cashTo160) : '—'}
+                      </strong>
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Tablet & Desktop Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs sm:text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
@@ -930,7 +995,141 @@ export const LeveragePage: React.FC = () => {
             目前沒有任何融資、現股抵繳或股票質押部位。
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            {/* Mobile Leverage Position Cards */}
+            <div className="md:hidden space-y-2.5 tabular-nums">
+              {leverageHoldings.map((h) => {
+                const isMargin = h.position_type === 'MARGIN'
+                const effMv = isMargin
+                  ? h.market_value_twd
+                  : h.collateral_locked_qty > 0
+                    ? h.collateral_locked_qty * h.current_price * h.fx_rate * h.collateral_haircut
+                    : h.pledge_locked_qty * h.current_price * h.fx_rate
+                const loan = h.margin_loan_twd + h.pledge_loan_twd
+                const callInfo = singleStockCallThresholds[h.symbol]
+                return (
+                  <div
+                    key={`${h.account_id}-${h.symbol}-${h.position_type}`}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-bold">
+                            {h.market === 'TW' && h.name && h.name !== h.symbol ? h.name : h.symbol}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {h.market === 'TW' ? h.symbol : h.name !== h.symbol ? h.name : ''}
+                          </span>
+                          {isMargin && (
+                            <span className="rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-semibold">
+                              融資
+                            </span>
+                          )}
+                          {h.collateral_locked_qty > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/15 text-indigo-500 px-1.5 py-0.5 text-[10px] font-semibold">
+                              <Lock className="h-2.5 w-2.5" />
+                              抵繳 {formatNumber(h.collateral_locked_qty, 0)}
+                            </span>
+                          )}
+                          {h.pledge_locked_qty > 0 && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-purple-500/15 text-purple-500 px-1.5 py-0.5 text-[10px] font-semibold">
+                              <Shield className="h-2.5 w-2.5" />
+                              質押 {formatNumber(h.pledge_locked_qty, 0)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-slate-400 mt-0.5">
+                          {h.account_name} · {formatNumber(h.quantity, 0)} 股 @ {formatMoney(h.current_price, h.currency, 2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] bg-white dark:bg-[#131C31] rounded-lg p-2.5 border border-slate-200/70 dark:border-slate-800">
+                      <div>
+                        <div className="text-[10px] text-slate-400">有效擔保市值</div>
+                        <div className="font-semibold mt-0.5">{fmt(effMv)}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400">借款金額 / 利息</div>
+                        <div className="font-semibold text-amber-600 dark:text-amber-400 mt-0.5">
+                          {loan > 0 ? fmt(loan) : '—'}
+                          {h.accrued_interest_twd > 0 && (
+                            <span className="text-[10px] text-slate-400 font-normal">
+                              {' '}· 息 {fmt(h.accrued_interest_twd)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                        <span className="text-[10px] text-slate-400">單股拖累 130% 追繳價</span>
+                        <span className="font-semibold text-xs">
+                          {callInfo && callInfo.triggerPrice !== null ? (
+                            callInfo.triggerPrice === 0 ? (
+                              <span className="text-emerald-500">單股歸零仍安全</span>
+                            ) : (
+                              <span className="text-red-500">
+                                {formatMoney(callInfo.triggerPrice, h.currency, 2)}{' '}
+                                <span className="text-[10px] text-slate-400 font-normal">
+                                  ({callInfo.dropPct?.toFixed(1)}%
+                                  {h.market === 'TW' && callInfo.limitDownDays !== null
+                                    ? ` · ${callInfo.limitDownDays.toFixed(1)}根跌停`
+                                    : ''})
+                                </span>
+                              </span>
+                            )
+                          ) : (
+                            '—'
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {isMargin && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuickAction(h, 'MARGIN_REPAY')}
+                            className="flex-1 rounded-lg border border-blue-500/35 bg-blue-500/10 text-blue-600 dark:text-blue-400 py-1.5 text-xs font-semibold text-center"
+                          >
+                            現償
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuickAction(h, 'MARGIN_SELL')}
+                            className="flex-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 py-1.5 text-xs font-semibold text-center"
+                          >
+                            資賣
+                          </button>
+                        </>
+                      )}
+                      {h.collateral_locked_qty > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickAction(h, 'COLLATERAL_RELEASE')}
+                          className="flex-1 rounded-lg border border-indigo-500/35 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 py-1.5 text-xs font-semibold text-center"
+                        >
+                          解除抵繳
+                        </button>
+                      )}
+                      {h.pledge_locked_qty > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenQuickAction(h, 'PLEDGE_RELEASE')}
+                          className="flex-1 rounded-lg border border-purple-500/35 bg-purple-500/10 text-purple-600 dark:text-purple-400 py-1.5 text-xs font-semibold text-center"
+                        >
+                          解質
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Tablet & Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs sm:text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
@@ -1072,6 +1271,7 @@ export const LeveragePage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 

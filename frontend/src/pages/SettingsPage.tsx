@@ -1126,7 +1126,7 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Category Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar md:flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3 -mx-3 px-3 sm:-mx-4 sm:px-4 md:mx-0 md:px-0">
         {TABS.map(({ key, label, icon: Icon }) => {
           const active = activeTab === key
           return (
@@ -1137,14 +1137,14 @@ export const SettingsPage: React.FC = () => {
                 if (key === activeTab) return
                 guardAction(() => setActiveTab(key))
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition ${
+              className={`shrink-0 inline-flex items-center gap-1.5 sm:gap-2 rounded-xl px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition ${
                 active
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/20'
                   : 'bg-white dark:bg-[#131C31] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/70'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="whitespace-nowrap">{label}</span>
             </button>
           )
         })}

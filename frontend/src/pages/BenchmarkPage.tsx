@@ -270,27 +270,27 @@ export const BenchmarkPage: React.FC = () => {
         )}
       </div>
 
-      {/* Mobile Version A: 4-Column Dense KPI Strip */}
-      <div className="lg:hidden -mx-3 sm:-mx-4 grid grid-cols-4 bg-white dark:bg-[#131C31] border-y border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
-        <div className="px-1.5 py-2 text-center">
+      {/* Mobile Version A: 4-Column Dense KPI Strip (Phones Only) */}
+      <div className="md:hidden -mx-3 sm:-mx-4 grid grid-cols-4 bg-white dark:bg-[#131C31] border-y border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
+        <div className="px-1.5 py-2.5 text-center">
           <div className="text-[9.5px] text-slate-400">我的報酬</div>
           <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
             {data ? formatPct(data.portfolio_period_return_pct) : '—'}
           </div>
         </div>
-        <div className="px-1.5 py-2 text-center">
+        <div className="px-1.5 py-2.5 text-center">
           <div className="text-[9.5px] text-slate-400 truncate">影子基準</div>
           <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.benchmark_period_return_pct ?? 0)}`}>
             {data ? formatPct(data.benchmark_period_return_pct) : '—'}
           </div>
         </div>
-        <div className="px-1.5 py-2 text-center">
+        <div className="px-1.5 py-2.5 text-center">
           <div className="text-[9.5px] text-slate-400">超額損益</div>
           <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.excess_value_twd ?? 0)}`}>
-            {data ? formatCompactCurrency(data.excess_value_twd, displayCurrency, fx, true) : '—'}
+            {data ? formatCompactCurrency(data.excess_value_twd, displayCurrency, fx, true, true) : '—'}
           </div>
         </div>
-        <div className="px-1.5 py-2 text-center">
+        <div className="px-1.5 py-2.5 text-center">
           <div className="text-[9.5px] text-slate-400">最大回撤</div>
           <div className="text-[12.5px] font-bold mt-0.5 text-amber-500 truncate">
             {data ? `${data.portfolio_max_drawdown_pct.toFixed(1)}%` : '—'}
@@ -298,8 +298,8 @@ export const BenchmarkPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Desktop 4 Core KPI Comparison Cards */}
-      <div className="hidden lg:grid lg:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Tablet & Desktop 4 Core KPI Comparison Cards */}
+      <div className="hidden md:grid md:grid-cols-2 xl:grid-cols-4 gap-3.5 lg:gap-4">
         <div className="card p-3.5 sm:p-5 min-w-0">
           <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
             我的投資組合（不含息）
@@ -361,9 +361,9 @@ export const BenchmarkPage: React.FC = () => {
       </div>
 
       {/* Main Chart Card */}
-      <div className="card p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-          <div className="inline-flex flex-wrap rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+      <div className="card p-3.5 sm:p-5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 mb-2">
+          <div className="inline-flex max-w-full overflow-x-auto no-scrollbar rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px] sm:text-xs">
             {[
               { key: 'return' as const, label: '累計報酬率 (%)' },
               {
@@ -376,7 +376,7 @@ export const BenchmarkPage: React.FC = () => {
               <button
                 key={m.key}
                 onClick={() => setChartMode(m.key)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`shrink-0 rounded-md px-2.5 py-1.5 sm:py-1 font-medium transition ${
                   chartMode === m.key
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300'
@@ -387,12 +387,12 @@ export const BenchmarkPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="ml-auto shrink-0 inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+          <div className="sm:ml-auto shrink-0 grid grid-cols-6 sm:inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px] sm:text-xs">
             {RANGES.map((r) => (
               <button
                 key={r}
                 onClick={() => setRange(r)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                className={`rounded-md px-2 sm:px-2.5 py-1 font-medium transition text-center ${
                   range === r
                     ? 'bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -621,13 +621,13 @@ export const BenchmarkPage: React.FC = () => {
           <div className="xl:col-span-2 card p-4 sm:p-5">
             <h2 className="text-base font-bold mb-3">真實投組 vs 影子投組 完整指標對比</h2>
             <div className="overflow-x-auto">
-              <table className="w-full text-xs sm:text-sm">
-                <thead className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+              <table className="w-full min-w-[320px] text-xs sm:text-sm">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                   <tr>
-                    <th className="py-2.5 text-left font-medium">指標項目</th>
-                    <th className="py-2.5 text-right font-medium">我的投資組合</th>
-                    <th className="py-2.5 text-right font-medium">影子投組 ({data.benchmark_symbol})</th>
-                    <th className="py-2.5 text-left pl-6 font-medium hidden sm:table-cell">解讀說明</th>
+                    <th className="py-2.5 pr-2 text-left font-medium whitespace-nowrap">指標項目</th>
+                    <th className="py-2.5 px-2 text-right font-medium whitespace-nowrap">我的投組</th>
+                    <th className="py-2.5 pl-2 text-right font-medium whitespace-nowrap">影子 ({data.benchmark_symbol})</th>
+                    <th className="py-2.5 text-left pl-6 font-medium hidden md:table-cell">解讀說明</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
