@@ -379,12 +379,10 @@ export const HoldingsPage: React.FC = () => {
                               className={`shrink-0 rounded px-1 py-0.5 text-[8.5px] font-bold leading-none ${
                                 h.position_type === 'MARGIN'
                                   ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                  : !isTw
-                                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                                    : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                  : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
                               }`}
                             >
-                              {h.position_type === 'MARGIN' ? '資' : !isTw ? 'US' : '現'}
+                              {h.position_type === 'MARGIN' ? '資' : '現'}
                             </span>
                           </div>
                           {secondaryLabel && (
@@ -406,7 +404,7 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className="text-[11.5px] font-semibold">
-                            {formatMoney(h.current_price, h.currency, 2, false, isTw)}
+                            {formatMoney(h.current_price, h.currency, 2, false, true)}
                           </div>
                           <div className={`text-[10px] font-semibold ${pnlText(h.day_change_pct)}`}>
                             {formatPct(h.day_change_pct)}

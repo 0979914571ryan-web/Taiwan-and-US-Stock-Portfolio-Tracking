@@ -192,12 +192,10 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
               className={`shrink-0 rounded px-1 py-0.5 text-[8.5px] font-bold leading-none ${
                 h.position_type === 'MARGIN'
                   ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                  : !isTw
-                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
               }`}
             >
-              {h.position_type === 'MARGIN' ? '資' : !isTw ? 'US' : '現'}
+              {h.position_type === 'MARGIN' ? '資' : '現'}
             </span>
           </div>
           {secondaryLabel && (
@@ -214,10 +212,10 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
           </div>
         </td>
 
-        {/* Col 3: Current Price (native currency: $ for US, no prefix for TW) / Day Change % */}
+        {/* Col 3: Current Price (native currency without US/NT$ prefix) / Day Change % */}
         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
           <div className="text-[11.5px] font-semibold">
-            {formatMoney(h.current_price, h.currency, 2, false, isTw)}
+            {formatMoney(h.current_price, h.currency, 2, false, true)}
           </div>
           <div className={`text-[10px] font-semibold ${pnlText(h.day_change_pct)}`}>
             {formatPct(h.day_change_pct)}
