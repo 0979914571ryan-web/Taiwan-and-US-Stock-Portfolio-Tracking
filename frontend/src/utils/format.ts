@@ -38,22 +38,30 @@ export function formatMoney(
   val: number,
   currency: string,
   decimals?: number,
-  trimTrailingZeros = false
+  trimTrailingZeros = false,
+  omitTwdPrefix = false
 ): string {
   const d = decimals ?? (currency === 'USD' ? 2 : 0)
-  const prefix = currency === 'USD' ? '$' : 'NT$ '
+  const prefix = currency === 'USD' ? 'US$' : omitTwdPrefix ? '' : 'NT$ '
   return `${prefix}${val.toLocaleString('zh-TW', {
     minimumFractionDigits: trimTrailingZeros ? 0 : d,
     maximumFractionDigits: d,
   })}`
 }
 
-export function formatSignedMoney(val: number, currency: string, decimals?: number): string {
+export function formatSignedMoney(
+  val: number,
+  currency: string,
+  decimals?: number,
+  omitTwdPrefix = false
+): string {
   const sign = val > 0 ? '+' : val < 0 ? '-' : ''
   return `${sign}${formatMoney(
     Math.abs(val),
     currency,
-    decimals ?? (currency === 'USD' ? 2 : 0)
+    decimals ?? (currency === 'USD' ? 2 : 0),
+    false,
+    omitTwdPrefix
   )}`
 }
 

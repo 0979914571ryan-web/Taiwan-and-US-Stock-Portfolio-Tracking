@@ -129,7 +129,8 @@ export function formatCompactCurrency(
   twdVal: number,
   displayCurrency: 'TWD' | 'USD' | 'NATIVE',
   usdTwdRate = 32.0,
-  showSign = false
+  showSign = false,
+  omitTwdPrefix = false
 ): string {
   if (displayCurrency === 'USD') {
     const rate = usdTwdRate > 0 ? usdTwdRate : 32.0
@@ -142,7 +143,8 @@ export function formatCompactCurrency(
   }
   const sign = showSign && twdVal > 0 ? '+' : twdVal < 0 ? '-' : ''
   const abs = Math.abs(twdVal)
-  if (abs >= 100_000_000) return `${sign}${(abs / 100_000_000).toFixed(2)}億`
-  if (abs >= 10_000) return `${sign}${(abs / 10_000).toFixed(1)}萬`
-  return `${sign}${Math.round(abs).toLocaleString('zh-TW')}`
+  const prefix = omitTwdPrefix ? '' : 'NT$ '
+  if (abs >= 100_000_000) return `${sign}${prefix}${(abs / 100_000_000).toFixed(2)}億`
+  if (abs >= 10_000) return `${sign}${prefix}${(abs / 10_000).toFixed(1)}萬`
+  return `${sign}${prefix}${Math.round(abs).toLocaleString('zh-TW')}`
 }

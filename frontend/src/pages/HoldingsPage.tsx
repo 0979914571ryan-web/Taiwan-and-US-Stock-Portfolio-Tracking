@@ -348,12 +348,6 @@ export const HoldingsPage: React.FC = () => {
                 <tbody>
                   {filtered.map((h) => {
                     const rowKey = `${h.account_id}-${h.symbol}-${h.position_type}`
-                    const displayUnrealizedPnl = nativeCurrency
-                      ? getNativeUnrealizedPnl(h)
-                      : h.unrealized_pnl_twd
-                    const displayUnrealizedRet = nativeCurrency
-                      ? getNativeUnrealizedReturn(h, displayUnrealizedPnl)
-                      : h.unrealized_return_pct
                     const isTw = h.market === 'TW'
                     const primaryLabel = isTw && h.name && h.name !== h.symbol ? h.name : h.symbol
                     const secondaryLabel = isTw ? h.symbol : h.name !== h.symbol ? h.name : ''
@@ -403,33 +397,33 @@ export const HoldingsPage: React.FC = () => {
                           <div className={`text-[11.5px] font-extrabold ${pnlText(h.day_change_twd)}`}>
                             {formatCompactCurrency(
                               h.day_change_twd,
-                              displayCurrency,
+                              'TWD',
                               summary?.usd_twd_rate ?? 32.0,
+                              true,
                               true
                             )}
                           </div>
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className="text-[11.5px] font-semibold">
-                            {formatMoney(h.current_price, h.currency, 2)}
+                            {formatMoney(h.current_price, h.currency, 2, false, isTw)}
                           </div>
                           <div className={`text-[10px] font-semibold ${pnlText(h.day_change_pct)}`}>
                             {formatPct(h.day_change_pct)}
                           </div>
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
-                          <div className={`text-[11.5px] font-bold ${pnlText(displayUnrealizedPnl)}`}>
-                            {nativeCurrency
-                              ? formatSignedMoney(displayUnrealizedPnl, h.currency)
-                              : formatCompactCurrency(
-                                  h.unrealized_pnl_twd,
-                                  displayCurrency,
-                                  summary?.usd_twd_rate ?? 32.0,
-                                  true
-                                )}
+                          <div className={`text-[11.5px] font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
+                            {formatCompactCurrency(
+                              h.unrealized_pnl_twd,
+                              'TWD',
+                              summary?.usd_twd_rate ?? 32.0,
+                              true,
+                              true
+                            )}
                           </div>
-                          <div className={`text-[10px] font-semibold ${pnlText(displayUnrealizedRet)}`}>
-                            {formatPct(displayUnrealizedRet)}
+                          <div className={`text-[10px] font-semibold ${pnlText(h.unrealized_return_pct)}`}>
+                            {formatPct(h.unrealized_return_pct)}
                           </div>
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
@@ -437,13 +431,13 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className="text-[11.5px] font-bold">
-                            {nativeCurrency
-                              ? formatMoney(h.market_value_orig, h.currency, 2)
-                              : formatCompactCurrency(
-                                  h.market_value_twd,
-                                  displayCurrency,
-                                  summary?.usd_twd_rate ?? 32.0
-                                )}
+                            {formatCompactCurrency(
+                              h.market_value_twd,
+                              'TWD',
+                              summary?.usd_twd_rate ?? 32.0,
+                              false,
+                              true
+                            )}
                           </div>
                           <div className="text-[9.5px] text-slate-400 truncate max-w-[80px]">
                             {h.account_name}
@@ -451,9 +445,7 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                            {nativeCurrency
-                              ? formatMoney(h.avg_cost_orig, h.currency, 4, true)
-                              : formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
+                            {formatNumber(h.avg_cost_twd, 2)}
                           </div>
                         </td>
                         <td className="pl-1.5 pr-2.5 py-2 text-right whitespace-nowrap tabular-nums">
@@ -464,8 +456,10 @@ export const HoldingsPage: React.FC = () => {
                                 息{' '}
                                 {formatCompactCurrency(
                                   h.accrued_interest_twd,
-                                  displayCurrency,
-                                  summary?.usd_twd_rate ?? 32.0
+                                  'TWD',
+                                  summary?.usd_twd_rate ?? 32.0,
+                                  false,
+                                  true
                                 )}
                               </span>
                             ) : h.collateral_locked_qty > 0 ? (
