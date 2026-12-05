@@ -11,6 +11,7 @@ import {
 import { ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
+import { useChartPreference } from '../hooks/useChartPreference'
 import { LotBreakdownModal } from './LotBreakdownModal'
 import type { HistoryResponse, HoldingItem, PortfolioSummary } from '../types/api'
 import { formatMoney, formatNumber, formatPct, formatSignedMoney } from '../utils/format'
@@ -25,6 +26,8 @@ import {
 const RANGES = ['1M', '3M', '6M', 'YTD', '1Y', 'ALL'] as const
 export type MobileRangeKey = (typeof RANGES)[number]
 type AllocTab = 'symbol' | 'market' | 'attribute'
+
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean'
 
 interface MobileDashboardTerminalProps {
   summary: PortfolioSummary
@@ -61,6 +64,11 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
   const nativeCurrency = displayCurrency === 'NATIVE'
   const activeSession = useActiveMarketSession()
 
+  const [chartCollapsed, setChartCollapsed] = useChartPreference<boolean>(
+    'mobile_dashboard_chart_collapsed',
+    false,
+    isBoolean
+  )
   const [riskOpen, setRiskOpen] = useState(false)
   const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null)
 
@@ -390,123 +398,148 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
         </div>
       )}
 
-      {/* 4. Chart: Net Equity vs Total Market Value + Range Dropdown + Axis Unit & Dates */}
-      <div className="px-3 py-2.5 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center justify-between gap-2 mb-1.5">
-          <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]">
-            {[
-              { key: 'net' as const, label: '淨資產' },
-              { key: 'mv' as const, label: '總市值' },
-            ].map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => setHistoryMetric(m.key)}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                  historyMetric === m.key
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          <select
-            value={historyRange}
-            onChange={(e) => setHistoryRange(e.target.value as MobileRangeKey)}
-            aria-label="選擇圖表時間段"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500"
-          >
-            {RANGES.map((r) => (
-              <option
-                key={r}
-                value={r}
-                className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
-              >
-                {r === 'ALL' ? '全部' : r}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {equityChartData.length >= 2 && (
-          <div className="flex items-center justify-end text-[9.5px] text-slate-400 mb-1 tabular-nums">
-            <span>
-              {equityChartData[0].date} ~ {equityChartData[equityChartData.length - 1].date}
-            </span>
-          </div>
-        )}
-
-        <div className="h-44 w-full">
-          {historyLoading ? (
-            <div className="h-full flex flex-col items-center justify-center gap-1.5 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
-              <span>載入中…</span>
-            </div>
-          ) : historyError ? (
-            <div className="h-full flex items-center justify-center text-xs text-red-500">
-              載入圖表失敗
-            </div>
-          ) : equityChartData.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={equityChartData} margin={{ top: 4, right: 8, left: -8, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="mobileEquityGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={chartStroke} stopOpacity={0.32} />
-                    <stop offset="95%" stopColor={chartStroke} stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 10, fill: axisColor }}
-                  minTickGap={34}
-                  tickFormatter={(d: string) =>
-                    historyRange === '1M' || historyRange === '3M' ? d.slice(5) : d.slice(2, 7)
-                  }
-                />
-                <YAxis
-                  tick={{ fontSize: 10, fill: axisColor }}
-                  width={56}
-                  tickFormatter={(v) => {
-                    if (displayCurrency === 'USD') {
-                      if (Math.abs(v) >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`
-                      if (Math.abs(v) >= 1000) return `$${(v / 1000).toFixed(0)}K`
-                      return `$${Math.round(v)}`
-                    }
-                    if (Math.abs(v) >= 10_000) return `${(v / 10_000).toFixed(0)}萬`
-                    if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(0)}K`
-                    return `${Math.round(v)}`
+      {/* 4. Chart: Net Equity vs Total Market Value + Range Dropdown + Collapsible Toggle */}
+      <div className="px-3 py-2 bg-white dark:bg-[#131C31] border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 text-[11px]">
+              {[
+                { key: 'net' as const, label: '淨資產' },
+                { key: 'mv' as const, label: '總市值' },
+              ].map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => {
+                    setHistoryMetric(m.key)
+                    if (chartCollapsed) setChartCollapsed(false)
                   }}
-                />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(val: number) => [
-                    displayCurrency === 'USD'
-                      ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
-                    historyMetric === 'mv' ? '總持倉市值' : '淨資產',
-                  ]}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="value"
-                  stroke={chartStroke}
-                  strokeWidth={2}
-                  fill="url(#mobileEquityGrad)"
-                  dot={false}
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-xs text-slate-400">
-              尚無歷史交易資料
+                  className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                    historyMetric === m.key
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
-          )}
+
+            {!chartCollapsed && (
+              <select
+                value={historyRange}
+                onChange={(e) => setHistoryRange(e.target.value as MobileRangeKey)}
+                aria-label="選擇圖表時間段"
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-blue-500"
+              >
+                {RANGES.map((r) => (
+                  <option
+                    key={r}
+                    value={r}
+                    className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                  >
+                    {r === 'ALL' ? '全部' : r}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setChartCollapsed((c) => !c)}
+            aria-expanded={!chartCollapsed}
+            className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition shrink-0"
+          >
+            <span>{chartCollapsed ? '展開圖表' : '收起'}</span>
+            {chartCollapsed ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" />
+            )}
+          </button>
         </div>
+
+        {!chartCollapsed && (
+          <>
+            {equityChartData.length >= 2 && (
+              <div className="flex items-center justify-end text-[9.5px] text-slate-400 mt-1.5 mb-1 tabular-nums">
+                <span>
+                  {equityChartData[0].date} ~ {equityChartData[equityChartData.length - 1].date}
+                </span>
+              </div>
+            )}
+
+            <div className="h-44 w-full">
+              {historyLoading ? (
+                <div className="h-full flex flex-col items-center justify-center gap-1.5 text-xs text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                  <span>載入中…</span>
+                </div>
+              ) : historyError ? (
+                <div className="h-full flex items-center justify-center text-xs text-red-500">
+                  載入圖表失敗
+                </div>
+              ) : equityChartData.length > 0 ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={equityChartData} margin={{ top: 4, right: 8, left: -8, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="mobileEquityGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor={chartStroke} stopOpacity={0.32} />
+                        <stop offset="95%" stopColor={chartStroke} stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 10, fill: axisColor }}
+                      minTickGap={34}
+                      tickFormatter={(d: string) =>
+                        historyRange === '1M' || historyRange === '3M' ? d.slice(5) : d.slice(2, 7)
+                      }
+                    />
+                    <YAxis
+                      tick={{ fontSize: 10, fill: axisColor }}
+                      width={56}
+                      tickFormatter={(v) => {
+                        if (displayCurrency === 'USD') {
+                          if (Math.abs(v) >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`
+                          if (Math.abs(v) >= 1000) return `$${(v / 1000).toFixed(0)}K`
+                          return `$${Math.round(v)}`
+                        }
+                        if (Math.abs(v) >= 10_000) return `${(v / 10_000).toFixed(0)}萬`
+                        if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(0)}K`
+                        return `${Math.round(v)}`
+                      }}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(val: number) => [
+                        displayCurrency === 'USD'
+                          ? `$${val.toLocaleString('zh-TW', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                          : `NT$ ${Math.round(val).toLocaleString('zh-TW')}`,
+                        historyMetric === 'mv' ? '總持倉市值' : '淨資產',
+                      ]}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke={chartStroke}
+                      strokeWidth={2}
+                      fill="url(#mobileEquityGrad)"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                  尚無歷史交易資料
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       {/* 5. Horizontally Scrollable Sticky-Left Live Holdings Watchlist */}
