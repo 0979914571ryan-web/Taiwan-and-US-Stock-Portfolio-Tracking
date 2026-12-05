@@ -6,36 +6,20 @@ import { LotBreakdownModal } from '../components/LotBreakdownModal'
 import { usePreferences } from '../context/PreferencesContext'
 import type { HoldingItem } from '../types/api'
 import { formatMoney, formatNumber, formatPct, formatSignedMoney } from '../utils/format'
+import {
+  formatCompactCurrency,
+  getNativeUnrealizedPnl,
+  getNativeUnrealizedReturn,
+  sortHoldingsByMarketSession,
+  useActiveMarketSession,
+} from '../utils/marketHours'
 
 type SortKey = 'mv_desc' | 'pnl_desc' | 'ret_desc' | 'day_desc'
 
-function getNativeUnrealizedPnl(holding: HoldingItem): number {
-  const costOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
-  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
-  const interestTwd =
-    holding.position_type === 'MARGIN' ? holding.accrued_interest_twd : 0
-  const sellCostsOrig =
-    ((holding.est_sell_fee_twd ?? 0) +
-      (holding.est_sell_tax_twd ?? 0) +
-      interestTwd) /
-    (holding.currency === 'USD' ? fxRate : 1)
-  return holding.market_value_orig - costOrig - sellCostsOrig
-}
-
-function getNativeUnrealizedReturn(holding: HoldingItem, pnl: number): number {
-  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
-  const costOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
-  const investedOrig =
-    costOrig -
-    (holding.position_type === 'MARGIN'
-      ? holding.margin_loan_twd / (holding.currency === 'USD' ? fxRate : 1)
-      : 0)
-  return investedOrig > 0 ? (pnl / investedOrig) * 100 : 0
-}
-
 export const HoldingsPage: React.FC = () => {
-  const { pnlText, pnlBadge, formatVal, displayCurrency, refetchIntervalMs } =
+  const { pnlText, formatVal, displayCurrency, refetchIntervalMs } =
     usePreferences()
+  const activeSession = useActiveMarketSession()
   const [marketFilter, setMarketFilter] = useState<string>('ALL')
   const [posFilter, setPosFilter] = useState<string>('ALL')
   const [sortBy, setSortBy] = useState<SortKey>('mv_desc')
@@ -70,19 +54,45 @@ export const HoldingsPage: React.FC = () => {
       }
       return true
     })
-    return [...list].sort((a, b) => {
+    const sorted = [...list].sort((a, b) => {
       if (sortBy === 'pnl_desc') return b.unrealized_pnl_twd - a.unrealized_pnl_twd
       if (sortBy === 'ret_desc') return b.unrealized_return_pct - a.unrealized_return_pct
       if (sortBy === 'day_desc') return b.day_change_pct - a.day_change_pct
       return b.market_value_twd - a.market_value_twd
     })
-  }, [summary, marketFilter, posFilter, search, sortBy])
+    return marketFilter === 'ALL' && sortBy === 'mv_desc'
+      ? sortHoldingsByMarketSession(sorted, activeSession)
+      : sorted
+  }, [summary, marketFilter, posFilter, search, sortBy, activeSession])
+
+  const hasPinnedInFiltered = useMemo(
+    () => activeSession !== 'NONE' && filtered.some((h) => h.market === activeSession),
+    [filtered, activeSession]
+  )
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 lg:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="page-title">持股明細</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="page-title">持股明細</h1>
+            {marketFilter === 'ALL' && sortBy === 'mv_desc' && hasPinnedInFiltered && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  activeSession === 'TW'
+                    ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                    : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+                    activeSession === 'TW' ? 'bg-red-500' : 'bg-indigo-500'
+                  }`}
+                />
+                {activeSession === 'TW' ? '台股盤中置頂' : '美股盤中置頂'}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             點擊任一持股可展開底層 FIFO 買進批次明細
           </p>
@@ -303,131 +313,176 @@ export const HoldingsPage: React.FC = () => {
             </table>
           </div>
 
-          {/* Mobile Card List */}
-          <div className="lg:hidden space-y-3">
-            {filtered.map((h) => (
-              <div
-                key={`${h.account_id}-${h.symbol}-${h.position_type}`}
-                onClick={() => setSelectedHoldingKey(`${h.account_id}-${h.symbol}-${h.position_type}`)}
-                className={`card p-4 shadow-sm active:scale-[0.99] transition cursor-pointer ${
-                  h.market === 'US'
-                    ? 'border-indigo-200 dark:border-indigo-500/40 border-l-4 border-l-indigo-500 dark:border-l-indigo-400 bg-indigo-50/95 dark:bg-indigo-500/[0.14]'
-                    : ''
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`font-bold text-base ${
-                          h.market === 'US' ? 'text-indigo-700 dark:text-indigo-300' : ''
-                        }`}
+          {/* Mobile Version A: Horizontally Scrollable Sticky-Left Watchlist */}
+          <div className="lg:hidden -mx-3 sm:-mx-4 border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131C31]">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[590px] border-separate border-spacing-0">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-[#0F172A] text-[9.5px] leading-tight font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="sticky left-0 z-20 w-[106px] min-w-[106px] max-w-[106px] bg-slate-50 dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 pl-2.5 pr-1 py-1.5 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)]">
+                      標的
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                      今日損益
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                      現價<br />漲跌幅
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                      未實現<br />報酬率
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-1.5 py-1.5 text-right whitespace-nowrap">
+                      股數
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 text-right whitespace-nowrap">
+                      即時市值
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 px-2 py-1.5 text-right whitespace-nowrap">
+                      買進均價
+                    </th>
+                    <th className="border-b border-slate-200 dark:border-slate-800 pl-1.5 pr-2.5 py-1.5 text-right whitespace-nowrap">
+                      權重<br />狀態
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((h) => {
+                    const rowKey = `${h.account_id}-${h.symbol}-${h.position_type}`
+                    const displayUnrealizedPnl = nativeCurrency
+                      ? getNativeUnrealizedPnl(h)
+                      : h.unrealized_pnl_twd
+                    const displayUnrealizedRet = nativeCurrency
+                      ? getNativeUnrealizedReturn(h, displayUnrealizedPnl)
+                      : h.unrealized_return_pct
+                    const isTw = h.market === 'TW'
+                    const primaryLabel = isTw && h.name && h.name !== h.symbol ? h.name : h.symbol
+                    const secondaryLabel = isTw ? h.symbol : h.name !== h.symbol ? h.name : ''
+                    const rowBgClass = isTw
+                      ? 'bg-white dark:bg-[#131C31]'
+                      : 'bg-indigo-50/95 dark:bg-[#171E38]'
+                    return (
+                      <tr
+                        key={rowKey}
+                        onClick={() => setSelectedHoldingKey(rowKey)}
+                        className={`border-b border-slate-200/80 dark:border-slate-800 last:border-b-0 cursor-pointer active:opacity-80 ${rowBgClass}`}
                       >
-                        {h.symbol}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {h.name !== h.symbol ? h.name : ''}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                          h.position_type === 'MARGIN'
-                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                            : 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                        }`}
-                      >
-                        {h.position_type === 'MARGIN' ? '融資' : '現股'}
-                      </span>
-                    </div>
-                    <div className="mt-1">
-                      <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          h.market === 'US'
-                            ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white shadow-sm shadow-indigo-500/25'
-                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                        }`}
-                      >
-                        {h.market === 'TW' ? '台股 · TWD' : '美股 · USD'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right tabular-nums">
-                    <div className="font-bold">
-                      {nativeCurrency
-                        ? formatMoney(h.market_value_orig, h.currency, 2)
-                        : formatVal(h.market_value_twd, summary?.usd_twd_rate)}
-                    </div>
-                    <div className="text-[11px] text-slate-400">未實現損益（淨利潤）</div>
-                    <span
-                      className={`inline-block mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${pnlBadge(
-                        nativeCurrency ? getNativeUnrealizedPnl(h) : h.unrealized_pnl_twd
-                      )}`}
-                    >
-                      {nativeCurrency
-                        ? formatSignedMoney(getNativeUnrealizedPnl(h), h.currency)
-                        : formatVal(h.unrealized_pnl_twd, summary?.usd_twd_rate, true)} (
-                      {formatPct(
-                        nativeCurrency
-                          ? getNativeUnrealizedReturn(h, getNativeUnrealizedPnl(h))
-                          : h.unrealized_return_pct
-                      )})
-                    </span>
-                  </div>
-                </div>
-
-                {(h.collateral_locked_qty > 0 || h.pledge_locked_qty > 0) && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {h.collateral_locked_qty > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 text-indigo-500 px-2 py-0.5 text-[11px] font-semibold">
-                        <Lock className="h-3 w-3" />
-                        抵繳鎖定 {formatNumber(h.collateral_locked_qty, 0)} 股 ({(h.collateral_haircut * 100).toFixed(0)}%)
-                      </span>
-                    )}
-                    {h.pledge_locked_qty > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-purple-500/15 text-purple-500 px-2 py-0.5 text-[11px] font-semibold">
-                        <Shield className="h-3 w-3" />
-                        質押鎖定 {formatNumber(h.pledge_locked_qty, 0)} 股
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 text-xs tabular-nums">
-                  <div>
-                    <div className="text-slate-400 text-[11px]">股數</div>
-                    <div className="font-medium">{formatNumber(h.quantity, 4)}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400 text-[11px]">
-                      現價 / {nativeCurrency ? '均價' : `均價(${displayCurrency})`}
-                    </div>
-                    <div className="font-medium">
-                      {formatMoney(h.current_price, h.currency, 2)} /{' '}
-                      {nativeCurrency
-                        ? formatMoney(h.avg_cost_orig, h.currency, 4, true)
-                        : formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-slate-400 text-[11px]">權重 / 利息</div>
-                    <div className="font-medium">
-                      {h.weight_pct.toFixed(1)}%
-                      {h.accrued_interest_twd > 0
-                        ? ` · ${
-                            nativeCurrency
-                              ? formatMoney(
-                                  h.accrued_interest_twd /
-                                    (h.currency === 'USD' && h.fx_rate > 0 ? h.fx_rate : 1),
-                                  h.currency,
-                                  2
-                                )
-                              : formatVal(h.accrued_interest_twd, summary?.usd_twd_rate)
-                          }`
-                        : ''}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
+                        <td
+                          className={`sticky left-0 z-10 w-[106px] min-w-[106px] max-w-[106px] py-2 pr-1 text-left whitespace-nowrap shadow-[4px_0_8px_-4px_rgba(0,0,0,0.22)] ${rowBgClass} ${
+                            !isTw
+                              ? 'border-l-[3px] border-l-indigo-500 dark:border-l-indigo-400 pl-1.5'
+                              : 'pl-2.5'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1 max-w-[94px]">
+                            <span
+                              className={`text-[11.5px] font-bold truncate ${
+                                !isTw ? 'text-indigo-700 dark:text-indigo-300' : ''
+                              }`}
+                            >
+                              {primaryLabel}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.5 text-[8.5px] font-bold leading-none ${
+                                h.position_type === 'MARGIN'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : !isTw
+                                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                                    : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                              }`}
+                            >
+                              {h.position_type === 'MARGIN' ? '資' : !isTw ? 'US' : '現'}
+                            </span>
+                          </div>
+                          {secondaryLabel && (
+                            <div className="mt-0.5 text-[9.5px] text-slate-500 dark:text-slate-400 truncate max-w-[94px] tabular-nums">
+                              {secondaryLabel}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className={`text-[11.5px] font-extrabold ${pnlText(h.day_change_twd)}`}>
+                            {formatCompactCurrency(
+                              h.day_change_twd,
+                              displayCurrency,
+                              summary?.usd_twd_rate ?? 32.0,
+                              true
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className="text-[11.5px] font-semibold">
+                            {formatMoney(h.current_price, h.currency, 2)}
+                          </div>
+                          <div className={`text-[10px] font-semibold ${pnlText(h.day_change_pct)}`}>
+                            {formatPct(h.day_change_pct)}
+                          </div>
+                        </td>
+                        <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className={`text-[11.5px] font-bold ${pnlText(displayUnrealizedPnl)}`}>
+                            {nativeCurrency
+                              ? formatSignedMoney(displayUnrealizedPnl, h.currency)
+                              : formatCompactCurrency(
+                                  h.unrealized_pnl_twd,
+                                  displayCurrency,
+                                  summary?.usd_twd_rate ?? 32.0,
+                                  true
+                                )}
+                          </div>
+                          <div className={`text-[10px] font-semibold ${pnlText(displayUnrealizedRet)}`}>
+                            {formatPct(displayUnrealizedRet)}
+                          </div>
+                        </td>
+                        <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className="text-[11px] font-semibold">{formatNumber(h.quantity, 4)}</div>
+                        </td>
+                        <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className="text-[11.5px] font-bold">
+                            {nativeCurrency
+                              ? formatMoney(h.market_value_orig, h.currency, 2)
+                              : formatCompactCurrency(
+                                  h.market_value_twd,
+                                  displayCurrency,
+                                  summary?.usd_twd_rate ?? 32.0
+                                )}
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 truncate max-w-[80px]">
+                            {h.account_name}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            {nativeCurrency
+                              ? formatMoney(h.avg_cost_orig, h.currency, 4, true)
+                              : formatVal(h.avg_cost_twd, summary?.usd_twd_rate, false, 4, true)}
+                          </div>
+                        </td>
+                        <td className="pl-1.5 pr-2.5 py-2 text-right whitespace-nowrap tabular-nums">
+                          <div className="text-[11px] font-semibold">{h.weight_pct.toFixed(1)}%</div>
+                          <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                            {h.accrued_interest_twd > 0 ? (
+                              <span className="text-amber-500 font-medium">
+                                息{' '}
+                                {formatCompactCurrency(
+                                  h.accrued_interest_twd,
+                                  displayCurrency,
+                                  summary?.usd_twd_rate ?? 32.0
+                                )}
+                              </span>
+                            ) : h.collateral_locked_qty > 0 ? (
+                              `抵繳 ${formatNumber(h.collateral_locked_qty, 0)}`
+                            ) : h.pledge_locked_qty > 0 ? (
+                              `質押 ${formatNumber(h.pledge_locked_qty, 0)}`
+                            ) : (
+                              '可用'
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

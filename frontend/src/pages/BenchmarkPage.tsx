@@ -33,6 +33,7 @@ import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useChartPreference } from '../hooks/useChartPreference'
 import { formatPct } from '../utils/format'
+import { formatCompactCurrency } from '../utils/marketHours'
 
 const PRESETS = [
   { symbol: '^TWII', label: '台灣加權指數 (^TWII)' },
@@ -269,8 +270,36 @@ export const BenchmarkPage: React.FC = () => {
         )}
       </div>
 
-      {/* 4 Core KPI Comparison Cards */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4">
+      {/* Mobile Version A: 4-Column Dense KPI Strip */}
+      <div className="lg:hidden -mx-3 sm:-mx-4 grid grid-cols-4 bg-white dark:bg-[#131C31] border-y border-slate-200 dark:border-slate-800 divide-x divide-slate-200 dark:divide-slate-800 tabular-nums">
+        <div className="px-1.5 py-2 text-center">
+          <div className="text-[9.5px] text-slate-400">我的報酬</div>
+          <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.portfolio_period_return_pct ?? 0)}`}>
+            {data ? formatPct(data.portfolio_period_return_pct) : '—'}
+          </div>
+        </div>
+        <div className="px-1.5 py-2 text-center">
+          <div className="text-[9.5px] text-slate-400 truncate">影子基準</div>
+          <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.benchmark_period_return_pct ?? 0)}`}>
+            {data ? formatPct(data.benchmark_period_return_pct) : '—'}
+          </div>
+        </div>
+        <div className="px-1.5 py-2 text-center">
+          <div className="text-[9.5px] text-slate-400">超額損益</div>
+          <div className={`text-[12.5px] font-bold mt-0.5 truncate ${pnlText(data?.excess_value_twd ?? 0)}`}>
+            {data ? formatCompactCurrency(data.excess_value_twd, displayCurrency, fx, true) : '—'}
+          </div>
+        </div>
+        <div className="px-1.5 py-2 text-center">
+          <div className="text-[9.5px] text-slate-400">最大回撤</div>
+          <div className="text-[12.5px] font-bold mt-0.5 text-amber-500 truncate">
+            {data ? `${data.portfolio_max_drawdown_pct.toFixed(1)}%` : '—'}
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop 4 Core KPI Comparison Cards */}
+      <div className="hidden lg:grid lg:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="card p-3.5 sm:p-5 min-w-0">
           <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
             我的投資組合（不含息）

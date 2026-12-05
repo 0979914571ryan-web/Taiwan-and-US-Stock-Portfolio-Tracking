@@ -19,6 +19,7 @@ import { Activity, AlertTriangle, Landmark, Loader2, ShieldAlert, TrendingUp, Wa
 import { api } from '../api/client'
 import { AlertBanner } from '../components/AlertBanner'
 import { DailyPnlChartCard } from '../components/DailyPnlChartCard'
+import { MobileDashboardTerminal } from '../components/MobileDashboardTerminal'
 import { useTheme } from '../context/ThemeContext'
 import { usePreferences } from '../context/PreferencesContext'
 import { useChartPreference } from '../hooks/useChartPreference'
@@ -195,10 +196,29 @@ export const DashboardPage: React.FC = () => {
   const allocSlices = summary.allocations[allocTab] || []
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       {/* Red-light Risk Alert Banner */}
       <AlertBanner alerts={risk.alerts} />
 
+      {/* Mobile Version A: High-Density Brokerage Terminal View */}
+      <MobileDashboardTerminal
+        summary={summary}
+        history={history}
+        historyLoading={isHistoryChartLoading}
+        historyError={historyError}
+        historyRange={historyRange}
+        setHistoryRange={setHistoryRange}
+        historyMetric={historyMetric}
+        setHistoryMetric={setHistoryMetric}
+        allocTab={allocTab}
+        setAllocTab={setAllocTab}
+        sessionDateBadge={
+          summary.day_change_date ? formatSessionDateBadge(summary.day_change_date) : ''
+        }
+      />
+
+      {/* Desktop Full Dashboard View */}
+      <div className="hidden lg:block space-y-6">
       {/* Page Header */}
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
@@ -694,6 +714,7 @@ export const DashboardPage: React.FC = () => {
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   )
