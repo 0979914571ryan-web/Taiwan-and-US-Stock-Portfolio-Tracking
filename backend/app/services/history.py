@@ -64,6 +64,98 @@ def resolve_range_start(range_key: str, as_of_date: date, first_tx_date: date) -
     return max(first_tx_date, start)
 
 
+def resolve_window_start_unclamped(
+    range_key: str,
+    as_of_date: date,
+    fallback_start: Optional[date] = None,
+) -> date:
+    """Resolve the full calendar start date of a range window without clamping to first_tx_date."""
+    key = range_key.upper()
+    if key == "1M":
+        return as_of_date - timedelta(days=30)
+    if key == "3M":
+        return as_of_date - timedelta(days=90)
+    if key == "6M":
+        return as_of_date - timedelta(days=180)
+    if key == "YTD":
+        return date(as_of_date.year, 1, 1)
+    if key == "1Y":
+        return as_of_date - timedelta(days=365)
+    if fallback_start is not None:
+        return fallback_start
+    return as_of_date - timedelta(days=365)
+
+
+def _zero_history_point(d: date) -> HistoryPoint:
+    return HistoryPoint(
+        date=d,
+        total_market_value_twd=0.0,
+        total_debt_twd=0.0,
+        net_assets_twd=0.0,
+        invested_capital_twd=0.0,
+        daily_pnl_twd=0.0,
+        daily_return_pct=0.0,
+        daily_mv_pnl_twd=0.0,
+        daily_mv_return_pct=0.0,
+        daily_paper_pnl_twd=0.0,
+        daily_paper_return_pct=0.0,
+        cum_realized_pnl_twd=0.0,
+        cum_cash_dividends_twd=0.0,
+        daily_cash_flow_twd=0.0,
+        return_excl_div_pct=0.0,
+        return_incl_div_pct=0.0,
+        nav_excl_div=1.0,
+        nav_incl_div=1.0,
+    )
+
+
+def pad_history_to_full_window(
+    history: HistoryResponse,
+    range_key: str,
+    as_of_date: date,
+) -> HistoryResponse:
+    """
+    Ensure `history.points` covers the full requested calendar window `[window_start, end_date]`
+    for benchmark comparison charts even when no transactions existed in the earlier portion
+    of the window (or when no transactions exist at all).
+    """
+    rk = range_key.upper()
+    if history.points:
+        end_d = history.points[-1].date
+        first_pt_date = history.points[0].date
+        desired_start = resolve_window_start_unclamped(rk, end_d, fallback_start=first_pt_date)
+        if desired_start >= first_pt_date:
+            return history
+        end_before = first_pt_date - timedelta(days=1)
+        b_dates = [ts.date() for ts in pd.date_range(start=desired_start, end=end_before, freq="B")]
+        lead_dates_set = set(b_dates)
+        lead_dates_set.add(desired_start)
+        lead_dates = sorted(d for d in lead_dates_set if d < first_pt_date)
+        if not lead_dates:
+            return history
+        leading_points = [_zero_history_point(d) for d in lead_dates]
+        return HistoryResponse(
+            range_key=rk,
+            starts_at_inception=False,
+            points=leading_points + list(history.points),
+        )
+
+    end_d = as_of_date
+    desired_start = resolve_window_start_unclamped(rk, end_d, fallback_start=end_d - timedelta(days=365))
+    if desired_start > end_d:
+        desired_start = end_d
+    b_dates = [ts.date() for ts in pd.date_range(start=desired_start, end=end_d, freq="B")]
+    all_dates_set = set(b_dates)
+    all_dates_set.add(desired_start)
+    all_dates_set.add(end_d)
+    all_dates = sorted(all_dates_set)
+    return HistoryResponse(
+        range_key=rk,
+        starts_at_inception=False,
+        points=[_zero_history_point(d) for d in all_dates],
+    )
+
+
 def build_aligned_price_frame(
     price_series: Dict[str, Dict[date, float]],
     start_date: date,

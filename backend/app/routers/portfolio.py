@@ -30,6 +30,7 @@ from app.services.history import (
     BENCHMARK_PRESETS,
     compute_benchmark_comparison,
     compute_historical_equity_curve,
+    pad_history_to_full_window,
     resolve_range_start,
 )
 from app.services.market_data import MarketDataProvider, get_market_data_provider, is_tw_symbol
@@ -562,16 +563,13 @@ def get_benchmark_comparison(
         provider=provider,
         effective_user=effective_user,
     )
+    effective_end = (
+        history.points[-1].date
+        if history.points
+        else resolve_effective_tw_session_date()
+    )
+    history = pad_history_to_full_window(history, range_key=range, as_of_date=effective_end)
     normalized_symbol = _resolve_benchmark_symbol(symbol, provider)
-    if not history.points:
-        validation_end = today_taipei()
-        validation_start = validation_end - timedelta(days=365)
-        if not provider.get_benchmark_history(db, normalized_symbol, validation_start, validation_end):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"找不到此股票或查無可用基準資料：{normalized_symbol}",
-            )
-        return compute_benchmark_comparison(history, {}, symbol, range.upper(), effective_include_dividends)
 
     start_d = history.points[0].date
     end_d = history.points[-1].date

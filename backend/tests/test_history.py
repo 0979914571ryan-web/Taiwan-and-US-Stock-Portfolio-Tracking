@@ -673,6 +673,63 @@ def test_resolve_yf_ticker_preserves_index_and_fx_symbols(monkeypatch):
     assert tw_quotes["2330"].price == pytest.approx(2260.0)
 
 
+def test_benchmark_shows_full_timeline_before_first_transaction():
+    """
+    When a user selects e.g. 6M or 1Y but their very first transaction occurred later
+    inside the window, pad_history_to_full_window prepends empty pre-inception days so the
+    chart displays the full timeline starting at 0% / NT$0 while preserving exact returns.
+    """
+    from app.services.history import pad_history_to_full_window
+
+    accounts = {
+        1: AccountConfig(id=1, name="台股", account_type="TW_BROKER", currency="TWD"),
+    }
+    # User's very first trade ever was on 2026-11-18
+    txs = [
+        TxRecord(1, 1, date(2026, 11, 18), "BUY", "TW", "2330", "台積電", False, 1000, 1000.0, "TWD", 1.0, 0.0, 0.0),
+    ]
+    price_series = {
+        "2330": {
+            date(2026, 11, 18): 1000.0,
+            date(2026, 12, 4): 1100.0,
+        }
+    }
+    bench_prices = {
+        date(2026, 6, 8): 20000.0,
+        date(2026, 9, 1): 21000.0,
+        date(2026, 11, 18): 22000.0,
+        date(2026, 12, 4): 23100.0,  # +5% after 2026-11-18
+    }
+    as_of = date(2026, 12, 4)
+    raw_hist = compute_historical_equity_curve(
+        accounts=accounts,
+        transactions=txs,
+        dividends=[],
+        price_series=price_series,
+        fx_series={date(2026, 11, 18): 32.0},
+        range_key="6M",
+        as_of_date=as_of,
+    )
+    padded_hist = pad_history_to_full_window(raw_hist, range_key="6M", as_of_date=as_of)
+    comp = compute_benchmark_comparison(padded_hist, bench_prices, "^TWII", "6M", include_dividends=False)
+
+    # Full 6M timeline (2026-06-07 .. 2026-12-04) is displayed on the chart
+    assert comp.start_date == date(2026, 6, 7)
+    assert comp.end_date == date(2026, 12, 4)
+    assert comp.points[0].date == date(2026, 6, 7)
+    assert comp.points[0].portfolio_return_pct == 0.0
+    assert comp.points[0].benchmark_return_pct == 0.0
+    assert comp.points[0].portfolio_value_twd == 0.0
+    assert comp.points[0].shadow_value_twd == 0.0
+
+    # Performance metrics reflect only the active period starting on first trade (2026-11-18)
+    assert comp.cash_flow_events_count == 1
+    assert comp.portfolio_period_return_pct == pytest.approx(10.0, abs=0.05)
+    assert comp.benchmark_period_return_pct == pytest.approx(5.0, abs=0.05)
+    assert comp.alpha_pct == pytest.approx(5.0, abs=0.05)
+
+
+
 
 
 

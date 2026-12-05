@@ -1484,3 +1484,51 @@ def test_weekend_summary_displays_friday_session_day_change_with_db_fallback(cli
     assert body["day_change_twd"] == pytest.approx(-55000.0)
     assert body["holdings"][0]["day_change_twd"] == pytest.approx(-55000.0)
 
+
+def test_benchmark_endpoint_renders_full_timeline_with_or_without_prior_trades(client: TestClient, monkeypatch):
+    """Benchmark API must return points across the full selected range even when no trades existed earlier."""
+    import app.routers.portfolio as portfolio_router
+
+    r_setup = client.post("/api/auth/setup", json={"username": "timeline_user", "password": "password123"})
+    assert r_setup.status_code == 201
+    headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
+
+    monkeypatch.setattr(portfolio_router, "today_taipei", lambda: date(2026, 12, 4))
+    monkeypatch.setattr(portfolio_router, "resolve_effective_tw_session_date", lambda tw_non_trading_dates=None: date(2026, 12, 4))
+
+    # 1. Zero transactions at all -> still returns full 6M timeline (2026-06-07 .. 2026-12-04) at 0%
+    r_empty = client.get("/api/portfolio/benchmark?symbol=^TWII&range=6M", headers=headers)
+    assert r_empty.status_code == 200, r_empty.text
+    empty_body = r_empty.json()
+    assert empty_body["start_date"] == "2026-06-07"
+    assert empty_body["end_date"] == "2026-12-04"
+    assert len(empty_body["points"]) > 100
+    assert empty_body["points"][0]["portfolio_return_pct"] == 0.0
+    assert empty_body["points"][-1]["portfolio_return_pct"] == 0.0
+
+    # 2. First transaction on 2026-11-20 -> 6M timeline still starts at 2026-06-07
+    acct = _create_broker(client, headers, name="時間線券商")
+    r_tx = client.post(
+        "/api/transactions",
+        json={
+            "account_id": acct["id"],
+            "trade_date": "2026-11-20",
+            "tx_type": "BUY",
+            "symbol": "2330",
+            "quantity": 1000,
+            "price": 1000,
+        },
+        headers=headers,
+    )
+    assert r_tx.status_code == 201
+
+    r_6m = client.get("/api/portfolio/benchmark?symbol=^TWII&range=6M", headers=headers)
+    assert r_6m.status_code == 200, r_6m.text
+    body_6m = r_6m.json()
+    assert body_6m["start_date"] == "2026-06-07"
+    assert body_6m["end_date"] == "2026-12-04"
+    assert body_6m["points"][0]["date"] == "2026-06-07"
+    assert body_6m["points"][0]["portfolio_return_pct"] == 0.0
+    assert body_6m["cash_flow_events_count"] == 1
+
+
