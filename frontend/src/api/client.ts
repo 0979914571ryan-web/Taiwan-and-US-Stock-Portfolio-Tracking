@@ -363,9 +363,9 @@ export const api = {
     request<BenchmarkResponse>(
       `/api/portfolio/benchmark?symbol=${encodeURIComponent(symbol)}&range=${range}&include_dividends=${includeDividends}`
     ),
-  searchStocks: (q: string, limit = 12) =>
+  searchStocks: (q: string, limit = 12, includeUsers = false) =>
     request<StockSearchItem[]>(
-      `/api/portfolio/stocks/search?q=${encodeURIComponent(q)}&limit=${limit}`
+      `/api/portfolio/stocks/search?q=${encodeURIComponent(q)}&limit=${limit}${includeUsers ? '&include_users=true' : ''}`
     ),
 
   // Settings & Export

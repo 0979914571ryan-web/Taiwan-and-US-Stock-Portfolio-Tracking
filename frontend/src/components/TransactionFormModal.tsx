@@ -267,12 +267,14 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
         const items = await api.searchStocks(q, 12)
         if (!cancelled) {
           setRemoteSuggestions(
-            items.map((it) => ({
-              symbol: it.symbol,
-              name: it.name,
-              market: it.market,
-              is_etf: Boolean(it.is_etf),
-            }))
+            items
+              .filter((it): it is typeof it & { market: 'TW' | 'US' } => it.market === 'TW' || it.market === 'US')
+              .map((it) => ({
+                symbol: it.symbol,
+                name: it.name,
+                market: it.market,
+                is_etf: Boolean(it.is_etf),
+              }))
           )
         }
       } catch {
@@ -504,7 +506,9 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
           if (exact) {
             finalSymbol = exact.symbol
             finalName = exact.name || exact.symbol
-            if (marketOverride === 'AUTO') finalMarket = exact.market
+            if (marketOverride === 'AUTO' && (exact.market === 'TW' || exact.market === 'US')) {
+              finalMarket = exact.market
+            }
             if (isEtfOverride === null) finalIsEtf = Boolean(exact.is_etf)
           } else if (!looksLikeValidTicker) {
             setError('找不到此股票，請確認股票代號或從建議清單選擇')

@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_effective_user
@@ -283,15 +284,13 @@ def refresh_quotes(
     )
 
 
-@router.get("/history", response_model=HistoryResponse)
-def get_portfolio_history(
-    range: str = Query(default="ALL", pattern="^(1M|3M|6M|YTD|1Y|ALL|1m|3m|6m|ytd|1y|all)$"),
-    db: Session = Depends(get_db),
-    provider: MarketDataProvider = Depends(get_market_data_provider),
-    effective_user: User = Depends(get_effective_user),
-):
-    range_upper = range.upper()
-    accounts_orm = db.query(Account).filter(Account.user_id == effective_user.id).all()
+def _build_history_for_user_id(
+    db: Session,
+    provider: MarketDataProvider,
+    user_id: int,
+    range_upper: str,
+) -> HistoryResponse:
+    accounts_orm = db.query(Account).filter(Account.user_id == user_id).all()
     acct_ids = [a.id for a in accounts_orm]
     accounts = orm_to_account_configs(accounts_orm)
     if not acct_ids:
@@ -314,14 +313,14 @@ def get_portfolio_history(
             sym_set.add((tsym, tmkt))
     symbols_with_market = list(sym_set)
 
-    prefs = get_user_preferences(db, effective_user.id)
+    prefs = get_user_preferences(db, user_id)
     quotes, usd_twd, _ = provider.get_quotes(symbols_with_market, force_refresh=False)
     after_tw_open = now_taipei().hour >= 9
     use_cache = not bool(os.environ.get("PYTEST_CURRENT_TEST"))
     fp = _compute_history_fingerprint(
         accounts_orm, raw_txs, raw_divs, prefs, today, after_tw_open, quotes, usd_twd
     )
-    cache_key = (effective_user.id, fp)
+    cache_key = (user_id, fp)
 
     if use_cache:
         now_ts = time.time()
@@ -330,7 +329,7 @@ def get_portfolio_history(
             if hit is not None and (now_ts - hit[0]) < _FULL_HISTORY_TTL:
                 return _slice_history_response(hit[1], range_upper, hit[2], hit[3])
 
-    user_lock = _get_history_user_lock(effective_user.id)
+    user_lock = _get_history_user_lock(user_id)
     with user_lock:
         if use_cache:
             now_ts = time.time()
@@ -453,6 +452,16 @@ def get_portfolio_history(
         return _slice_history_response(full_hist, range_upper, effective_end_date, first_date)
 
 
+@router.get("/history", response_model=HistoryResponse)
+def get_portfolio_history(
+    range: str = Query(default="ALL", pattern="^(1M|3M|6M|YTD|1Y|ALL|1m|3m|6m|ytd|1y|all)$"),
+    db: Session = Depends(get_db),
+    provider: MarketDataProvider = Depends(get_market_data_provider),
+    effective_user: User = Depends(get_effective_user),
+):
+    return _build_history_for_user_id(db, provider, effective_user.id, range.upper())
+
+
 @router.get("/realized-stats", response_model=RealizedStatsResponse)
 def get_realized_stats(
     granularity: Literal["monthly", "yearly"] = Query(default="monthly"),
@@ -488,13 +497,40 @@ def get_realized_stats(
 def search_stocks(
     q: str = Query(default="", max_length=64),
     limit: int = Query(default=12, ge=1, le=30),
+    include_users: bool = Query(default=False),
+    db: Session = Depends(get_db),
     provider: MarketDataProvider = Depends(get_market_data_provider),
-    _: User = Depends(get_current_user),
+    effective_user: User = Depends(get_effective_user),
 ):
     cleaned = q.strip()
     if not cleaned:
         return []
-    return [StockSearchItem(**item) for item in provider.search_stocks(cleaned, limit=limit)]
+    items: List[StockSearchItem] = []
+    if include_users:
+        matched_users = (
+            db.query(User)
+            .filter(
+                User.id != effective_user.id,
+                func.lower(User.username).contains(cleaned.lower()),
+            )
+            .order_by(User.username.asc())
+            .limit(min(5, limit))
+            .all()
+        )
+        for u in matched_users:
+            items.append(
+                StockSearchItem(
+                    symbol=u.username,
+                    name="用戶投組",
+                    market="USER",
+                    is_etf=False,
+                    exchange="USER",
+                )
+            )
+    rem = max(0, limit - len(items))
+    if rem > 0:
+        items.extend(StockSearchItem(**item) for item in provider.search_stocks(cleaned, limit=rem))
+    return items
 
 
 @router.get("/benchmark/presets")
@@ -543,6 +579,27 @@ def _resolve_benchmark_symbol(raw_symbol: str, provider: MarketDataProvider) -> 
     return cleaned.upper()
 
 
+def _resolve_target_user(db: Session, raw_symbol: str) -> Optional[User]:
+    cleaned = raw_symbol.strip()
+    if cleaned.lower().startswith("user:"):
+        cleaned = cleaned[5:].strip()
+    elif cleaned.startswith("@"):
+        cleaned = cleaned[1:].strip()
+    if cleaned.endswith("用戶投組"):
+        cleaned = cleaned[:-4].strip()
+    if not cleaned:
+        return None
+    if cleaned.upper() in _BENCHMARK_ALIASES or cleaned in _BENCHMARK_ALIASES:
+        return None
+    if cleaned.startswith("^") or cleaned.upper().endswith(".TW") or cleaned.upper().endswith(".TWO"):
+        return None
+    return (
+        db.query(User)
+        .filter(func.lower(User.username) == cleaned.lower())
+        .first()
+    )
+
+
 @router.get("/benchmark", response_model=BenchmarkResponse)
 def get_benchmark_comparison(
     symbol: str = Query(default="^TWII"),
@@ -557,18 +614,44 @@ def get_benchmark_comparison(
     _ = include_dividends
     effective_include_dividends = False
 
-    history = get_portfolio_history(
-        range=range,
-        db=db,
-        provider=provider,
-        effective_user=effective_user,
-    )
+    history = _build_history_for_user_id(db, provider, effective_user.id, range.upper())
     effective_end = (
         history.points[-1].date
         if history.points
         else resolve_effective_tw_session_date()
     )
     history = pad_history_to_full_window(history, range_key=range, as_of_date=effective_end)
+
+    target_user = _resolve_target_user(db, symbol)
+    if target_user is not None:
+        target_history = _build_history_for_user_id(db, provider, target_user.id, "ALL")
+        bench_prices = {
+            pt.date: float(pt.nav_excl_div)
+            for pt in target_history.points
+            if pt.nav_excl_div and pt.nav_excl_div > 0
+        }
+        if not bench_prices:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"找不到用戶「{target_user.username}」的交易紀錄，無法進行績效對比",
+            )
+        if history.points:
+            window_start_d = history.points[0].date
+            first_target_d = min(bench_prices.keys())
+            if first_target_d > window_start_d:
+                anchor_d = first_target_d - timedelta(days=1)
+                if anchor_d >= window_start_d and anchor_d not in bench_prices:
+                    bench_prices[anchor_d] = 1.0
+        return compute_benchmark_comparison(
+            history=history,
+            benchmark_prices=bench_prices,
+            benchmark_symbol=target_user.username,
+            benchmark_name_override=f"{target_user.username}（用戶投組）",
+            range_key=range.upper(),
+            include_dividends=effective_include_dividends,
+            benchmark_dividends=None,
+        )
+
     normalized_symbol = _resolve_benchmark_symbol(symbol, provider)
 
     start_d = history.points[0].date

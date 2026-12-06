@@ -566,6 +566,7 @@ def compute_benchmark_comparison(
     range_key: str,
     include_dividends: bool = False,
     benchmark_dividends: Optional[Dict[date, float]] = None,
+    benchmark_name_override: Optional[str] = None,
 ) -> BenchmarkResponse:
     """
     Shadow Portfolio Simulation (影子投組模擬法):
@@ -579,8 +580,9 @@ def compute_benchmark_comparison(
       so adding a new transaction on day t never inflates Alpha), plus XIRR and
       risk-adjusted metrics (Max Drawdown, Volatility, Sharpe, Beta, Win Rate).
     """
-    sym = benchmark_symbol.strip().upper()
-    bench_name = BENCHMARK_PRESETS.get(sym, sym)
+    raw_sym = benchmark_symbol.strip()
+    sym = raw_sym if benchmark_name_override else raw_sym.upper()
+    bench_name = benchmark_name_override or BENCHMARK_PRESETS.get(sym, sym)
 
     if not history.points:
         return BenchmarkResponse(

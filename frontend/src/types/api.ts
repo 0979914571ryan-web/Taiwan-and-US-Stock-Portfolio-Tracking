@@ -526,7 +526,7 @@ export interface AITestResponse {
 export interface StockSearchItem {
   symbol: string
   name: string
-  market: 'TW' | 'US'
+  market: 'TW' | 'US' | 'USER'
   is_etf: boolean
   exchange?: string | null
 }

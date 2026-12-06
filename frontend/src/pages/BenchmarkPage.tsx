@@ -94,7 +94,7 @@ export const BenchmarkPage: React.FC = () => {
     let cancelled = false
     const timer = window.setTimeout(async () => {
       try {
-        const items = await api.searchStocks(q, 8)
+        const items = await api.searchStocks(q, 8, true)
         if (!cancelled) setBenchSuggestions(items)
       } catch {
         if (!cancelled) setBenchSuggestions([])
@@ -130,8 +130,8 @@ export const BenchmarkPage: React.FC = () => {
   const data = rawData
   const benchmarkNotFound =
     error instanceof Error &&
-    error.message.startsWith('找不到此股票') &&
-    customInput.trim().toUpperCase() === symbol
+    (error.message.startsWith('找不到此股票') || error.message.startsWith('找不到用戶')) &&
+    customInput.trim().toUpperCase() === symbol.trim().toUpperCase()
 
   const fx = summary?.usd_twd_rate ?? 32.0
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)

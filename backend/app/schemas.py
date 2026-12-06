@@ -750,6 +750,6 @@ class AITestResponse(BaseModel):
 class StockSearchItem(BaseModel):
     symbol: str
     name: str
-    market: Literal["TW", "US"]
+    market: Literal["TW", "US", "USER"]
     is_etf: bool = False
     exchange: Optional[str] = None
