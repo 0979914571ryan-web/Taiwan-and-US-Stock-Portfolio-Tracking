@@ -91,7 +91,7 @@ export const DashboardPage: React.FC = () => {
   } = useQuery({
     queryKey: ['portfolio-summary'],
     queryFn: () => api.getSummary(false),
-    staleTime: 30 * 1000,
+    staleTime: 10 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })

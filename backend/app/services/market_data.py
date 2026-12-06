@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
@@ -461,41 +462,69 @@ class FinnhubUsProvider:
     def fetch_us_quotes(self, symbols: List[str]) -> Dict[str, QuoteData]:
         if not self.enabled or not symbols:
             return {}
+        valid_syms: List[str] = []
+        seen = set()
+        for raw_sym in symbols:
+            sym = raw_sym.strip().upper()
+            if not sym or sym.startswith("^") or "=" in sym or sym in seen:
+                continue
+            seen.add(sym)
+            valid_syms.append(sym)
+        if not valid_syms:
+            return {}
+
         results: Dict[str, QuoteData] = {}
         ca_bundle = os.environ.get("SSL_CERT_FILE") or certifi.where()
+        rate_limited = threading.Event()
+
+        def _fetch_one(client: httpx.Client, sym: str) -> Optional[QuoteData]:
+            if rate_limited.is_set():
+                return None
+            # Finnhub uses dot notation for share classes (e.g. BRK.B instead of BRK-B)
+            fh_sym = sym.replace("-", ".")
+            try:
+                resp = client.get(
+                    self.ENDPOINT,
+                    params={"symbol": fh_sym, "token": self.api_key},
+                )
+                if resp.status_code == 429:
+                    if not rate_limited.is_set():
+                        logger.warning("Finnhub rate limit hit; falling back to yfinance")
+                        rate_limited.set()
+                    return None
+                if resp.status_code != 200:
+                    return None
+                data = resp.json() or {}
+                price = float(data.get("c") or 0)
+                prev_close = float(data.get("pc") or 0)
+                if math.isfinite(price) and price > 0:
+                    return QuoteData(
+                        symbol=sym,
+                        price=price,
+                        prev_close=prev_close if (math.isfinite(prev_close) and prev_close > 0) else price,
+                        currency="USD",
+                        updated_at=_utcnow(),
+                        source="finnhub",
+                        company_name=resolve_known_company_name(sym),
+                    )
+            except Exception as sym_exc:
+                logger.debug("Finnhub quote error for %s: %s", sym, sym_exc)
+            return None
+
         try:
             with httpx.Client(timeout=5.0, verify=ca_bundle) as client:
-                for raw_sym in symbols:
-                    sym = raw_sym.strip().upper()
-                    if not sym or sym.startswith("^") or "=" in sym:
-                        continue
-                    # Finnhub uses dot notation for share classes (e.g. BRK.B instead of BRK-B)
-                    fh_sym = sym.replace("-", ".")
-                    try:
-                        resp = client.get(
-                            self.ENDPOINT,
-                            params={"symbol": fh_sym, "token": self.api_key},
-                        )
-                        if resp.status_code == 429:
-                            logger.warning("Finnhub rate limit hit; falling back to yfinance")
-                            break
-                        if resp.status_code != 200:
-                            continue
-                        data = resp.json() or {}
-                        price = float(data.get("c") or 0)
-                        prev_close = float(data.get("pc") or 0)
-                        if math.isfinite(price) and price > 0:
-                            results[sym] = QuoteData(
-                                symbol=sym,
-                                price=price,
-                                prev_close=prev_close if (math.isfinite(prev_close) and prev_close > 0) else price,
-                                currency="USD",
-                                updated_at=_utcnow(),
-                                source="finnhub",
-                                company_name=resolve_known_company_name(sym),
-                            )
-                    except Exception as sym_exc:
-                        logger.debug("Finnhub quote error for %s: %s", sym, sym_exc)
+                if len(valid_syms) == 1:
+                    q = _fetch_one(client, valid_syms[0])
+                    if q is not None:
+                        results[q.symbol] = q
+                else:
+                    max_workers = min(5, len(valid_syms))
+                    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        futures = [pool.submit(_fetch_one, client, sym) for sym in valid_syms]
+                        for fut in as_completed(futures):
+                            q = fut.result()
+                            if q is not None:
+                                results[q.symbol] = q
         except Exception as exc:
             logger.warning("Finnhub HTTP client error: %s", exc)
         return results

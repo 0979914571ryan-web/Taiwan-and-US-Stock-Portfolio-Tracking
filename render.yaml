@@ -24,9 +24,9 @@ services:
       - key: COOKIE_SAMESITE
         value: "none"
       - key: QUOTE_CACHE_TTL_SECONDS
-        value: "180"
+        value: "10"
       - key: AUTO_REFRESH_QUOTES_SECONDS
-        value: "180"
+        value: "60"
       - key: AUTO_SYNC_DIVIDENDS_SECONDS
         value: "3600"
       - key: ENABLE_BACKGROUND_SCHEDULER
@@ -44,4 +44,6 @@ services:
       - key: AI_MODEL
         sync: false
       - key: AI_BASE_URL
+        sync: false
+      - key: FINNHUB_API_KEY
         sync: false

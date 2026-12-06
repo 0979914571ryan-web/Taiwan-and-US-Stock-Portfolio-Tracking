@@ -30,7 +30,7 @@ export const HoldingsPage: React.FC = () => {
   const { data: summary, isLoading, error } = useQuery({
     queryKey: ['portfolio-summary'],
     queryFn: () => api.getSummary(false),
-    staleTime: 30 * 1000,
+    staleTime: 10 * 1000,
     refetchInterval: refetchIntervalMs,
     refetchOnWindowFocus: true,
   })
