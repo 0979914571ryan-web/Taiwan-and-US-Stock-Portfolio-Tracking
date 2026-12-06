@@ -16,7 +16,6 @@ import { LotBreakdownModal } from './LotBreakdownModal'
 import type { HistoryResponse, HoldingItem, PortfolioSummary } from '../types/api'
 import { formatMoney, formatNumber, formatPct, formatTWD } from '../utils/format'
 import {
-  formatCompactCurrency,
   sortHoldingsByMarketSession,
   useActiveMarketSession,
 } from '../utils/marketHours'
@@ -71,12 +70,8 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
 
   const fx = summary.usd_twd_rate || 32.0
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
-  const fmtCompact = (v: number, showSign = false) =>
-    formatCompactCurrency(v, displayCurrency, fx, showSign)
   const fmtHoldingTwd = (v: number, showSign = false) =>
     formatTWD(v, showSign).replace(/^(\+?)(NT\$\s*)/, '$1')
-  const fmtHoldingCompactTwd = (v: number, showSign = false) =>
-    formatCompactCurrency(v, 'TWD', fx, showSign, true)
   const fmtNoNtd = (v: number, showSign = false) =>
     formatVal(v, fx, showSign).replace(/NT\$\s?/g, '')
   const fmtHoldingAvgCost = (h: HoldingItem) => formatNumber(h.avg_cost_twd, 2)
@@ -222,10 +217,10 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
           </div>
         </td>
 
-        {/* Col 4: Net Profit (TWD without NT$) / Return % */}
+        {/* Col 4: Net Profit (TWD full number without NT$) / Return % */}
         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
           <div className={`text-[11.5px] font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
-            {fmtHoldingCompactTwd(h.unrealized_pnl_twd, true)}
+            {fmtHoldingTwd(h.unrealized_pnl_twd, true)}
           </div>
           <div className={`text-[10px] font-semibold ${pnlText(h.unrealized_return_pct)}`}>
             {formatPct(h.unrealized_return_pct)}
@@ -237,10 +232,10 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
           <div className="text-[11px] font-semibold">{formatNumber(h.quantity, 4)}</div>
         </td>
 
-        {/* Col 6 (Swipe right): Market Value (TWD without NT$) */}
+        {/* Col 6 (Swipe right): Market Value (TWD full number without NT$) */}
         <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
           <div className="text-[11.5px] font-bold">
-            {fmtHoldingCompactTwd(h.market_value_twd)}
+            {fmtHoldingTwd(h.market_value_twd)}
           </div>
           <div className="text-[9.5px] text-slate-400 truncate max-w-[84px]">
             {h.account_name}
@@ -258,7 +253,7 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
           <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
             {h.accrued_interest_twd > 0 ? (
               <span className="text-amber-500 font-medium">
-                息 {fmtHoldingCompactTwd(h.accrued_interest_twd)}
+                息 {fmtHoldingTwd(h.accrued_interest_twd)}
               </span>
             ) : h.collateral_locked_qty > 0 ? (
               <span className="text-indigo-500">抵繳 {formatNumber(h.collateral_locked_qty, 0)}</span>
@@ -295,8 +290,8 @@ export const MobileDashboardTerminal: React.FC<MobileDashboardTerminalProps> = (
               <span className="text-[11.5px] md:text-xs font-bold">{formatPct(summary.day_change_pct)}</span>
             </div>
             <div className="text-[10.5px] md:text-xs text-slate-500 dark:text-slate-400 mt-1">
-              台 <span className={`font-semibold ${pnlText(twDayChange)}`}>{fmtCompact(twDayChange, true)}</span>
-              {' · '}美 <span className={`font-semibold ${pnlText(usDayChange)}`}>{fmtCompact(usDayChange, true)}</span>
+              台 <span className={`font-semibold ${pnlText(twDayChange)}`}>{fmtHoldingTwd(twDayChange, true)}</span>
+              {' · '}美 <span className={`font-semibold ${pnlText(usDayChange)}`}>{fmtHoldingTwd(usDayChange, true)}</span>
             </div>
           </div>
         </div>

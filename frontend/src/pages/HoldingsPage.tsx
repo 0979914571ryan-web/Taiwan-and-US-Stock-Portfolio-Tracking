@@ -7,7 +7,6 @@ import { usePreferences } from '../context/PreferencesContext'
 import type { HoldingItem } from '../types/api'
 import { formatMoney, formatNumber, formatPct, formatSignedMoney } from '../utils/format'
 import {
-  formatCompactCurrency,
   sortHoldingsByMarketSession,
   useActiveMarketSession,
 } from '../utils/marketHours'
@@ -363,13 +362,7 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className={`text-[11.5px] font-extrabold ${pnlText(h.day_change_twd)}`}>
-                            {formatCompactCurrency(
-                              h.day_change_twd,
-                              'TWD',
-                              summary?.usd_twd_rate ?? 32.0,
-                              true,
-                              true
-                            )}
+                            {formatSignedMoney(h.day_change_twd, 'TWD', 0, true)}
                           </div>
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
@@ -382,13 +375,7 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-1.5 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className={`text-[11.5px] font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
-                            {formatCompactCurrency(
-                              h.unrealized_pnl_twd,
-                              'TWD',
-                              summary?.usd_twd_rate ?? 32.0,
-                              true,
-                              true
-                            )}
+                            {formatSignedMoney(h.unrealized_pnl_twd, 'TWD', 0, true)}
                           </div>
                           <div className={`text-[10px] font-semibold ${pnlText(h.unrealized_return_pct)}`}>
                             {formatPct(h.unrealized_return_pct)}
@@ -399,13 +386,7 @@ export const HoldingsPage: React.FC = () => {
                         </td>
                         <td className="px-2 py-2 text-right whitespace-nowrap tabular-nums">
                           <div className="text-[11.5px] font-bold">
-                            {formatCompactCurrency(
-                              h.market_value_twd,
-                              'TWD',
-                              summary?.usd_twd_rate ?? 32.0,
-                              false,
-                              true
-                            )}
+                            {formatMoney(h.market_value_twd, 'TWD', 0, false, true)}
                           </div>
                           <div className="text-[9.5px] text-slate-400 truncate max-w-[80px]">
                             {h.account_name}
@@ -421,14 +402,7 @@ export const HoldingsPage: React.FC = () => {
                           <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
                             {h.accrued_interest_twd > 0 ? (
                               <span className="text-amber-500 font-medium">
-                                息{' '}
-                                {formatCompactCurrency(
-                                  h.accrued_interest_twd,
-                                  'TWD',
-                                  summary?.usd_twd_rate ?? 32.0,
-                                  false,
-                                  true
-                                )}
+                                息 {formatMoney(h.accrued_interest_twd, 'TWD', 0, false, true)}
                               </span>
                             ) : h.collateral_locked_qty > 0 ? (
                               `抵繳 ${formatNumber(h.collateral_locked_qty, 0)}`
