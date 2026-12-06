@@ -160,9 +160,9 @@ export const HoldingsPage: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3 text-left font-medium">標的</th>
                   <th className="px-4 py-3 text-left font-medium">部位與擔保狀態</th>
-                  <th className="px-4 py-3 text-right font-medium">總股數 / 可用</th>
+                  <th className="px-4 py-3 text-right font-medium">總股數</th>
                   <th className="px-4 py-3 text-right font-medium" title="不含買進手續費">
-                    均價 (TWD)
+                    均價
                   </th>
                   <th className="px-4 py-3 text-right font-medium">現價 (原幣)</th>
                   <th className="px-4 py-3 text-right font-medium">
@@ -243,7 +243,13 @@ export const HoldingsPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-3.5 text-right">
                       <div>
-                        {formatMoney(h.avg_cost_twd, 'TWD', 4, true, true)}
+                        {formatMoney(
+                          h.currency === 'USD' ? h.avg_cost_orig : h.avg_cost_twd,
+                          h.currency,
+                          4,
+                          true,
+                          true
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-right">
