@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  Briefcase,
   Building2,
   Calculator,
   CheckCircle2,
@@ -1049,6 +1050,15 @@ export const SettingsPage: React.FC = () => {
     }
   }
 
+  const handleExportHoldings = async () => {
+    setBackupMsg(null)
+    try {
+      await api.exportHoldings()
+    } catch (err) {
+      setBackupMsg({ ok: false, text: err instanceof Error ? err.message : '匯出目前持股失敗' })
+    }
+  }
+
   const handleRestoreSubmit = async () => {
     if (!restoreFile) return
     setRestoring(true)
@@ -1683,6 +1693,22 @@ export const SettingsPage: React.FC = () => {
                       <div className="text-xs font-semibold">匯出交易與股利 CSV</div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
                         UTF-8 編碼，適合以 Excel、Google 試算表檢視或報稅整理
+                      </div>
+                    </div>
+                  </div>
+                  <Download className="h-4 w-4 text-slate-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportHoldings}
+                  className="w-full flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/70 px-4 py-3 text-left transition"
+                >
+                  <div className="flex items-center gap-3">
+                    <Briefcase className="h-5 w-5 text-indigo-500 shrink-0" />
+                    <div>
+                      <div className="text-xs font-semibold">匯出目前持股</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        簡潔易讀的持股清單 CSV（含股數、均價、現價、市值與損益）
                       </div>
                     </div>
                   </div>

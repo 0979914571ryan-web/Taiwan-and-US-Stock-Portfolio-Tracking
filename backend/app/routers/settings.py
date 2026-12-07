@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from typing import Dict
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -475,6 +475,72 @@ def export_backup(
         content=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
         media_type="application/json; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="portfolio_backup_{stamp}.json"'},
+    )
+
+
+@router.get("/export-holdings")
+def export_current_holdings(
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    provider: MarketDataProvider = Depends(get_market_data_provider),
+    effective_user: User = Depends(get_effective_user),
+):
+    """Export current open holdings as a clean, easy-to-read UTF-8 CSV."""
+    from app.routers.portfolio import get_portfolio_summary
+
+    summary = get_portfolio_summary(
+        background_tasks=background_tasks,
+        force_refresh=False,
+        db=db,
+        provider=provider,
+        effective_user=effective_user,
+    )
+
+    columns = [
+        "市場",
+        "代號",
+        "公司名稱",
+        "部位",
+        "券商",
+        "股數",
+        "幣別",
+        "買進均價",
+        "現價",
+        "即時市值(台幣)",
+        "未實現損益(台幣)",
+        "報酬率(%)",
+        "權重(%)",
+    ]
+    rows = []
+    sorted_holdings = sorted(summary.holdings, key=lambda h: h.market_value_twd, reverse=True)
+    for h in sorted_holdings:
+        qty = int(h.quantity) if float(h.quantity).is_integer() else round(float(h.quantity), 4)
+        rows.append(
+            {
+                "市場": "台股" if h.market == "TW" else "美股",
+                "代號": _csv_safe(h.symbol),
+                "公司名稱": _csv_safe(h.name or h.symbol),
+                "部位": "融資" if h.position_type == "MARGIN" else "現股",
+                "券商": _csv_safe(h.account_name),
+                "股數": qty,
+                "幣別": h.currency,
+                "買進均價": round(float(h.avg_cost_orig), 4),
+                "現價": round(float(h.current_price), 2),
+                "即時市值(台幣)": round(float(h.market_value_twd)),
+                "未實現損益(台幣)": round(float(h.unrealized_pnl_twd)),
+                "報酬率(%)": round(float(h.unrealized_return_pct), 2),
+                "權重(%)": round(float(h.weight_pct), 2),
+            }
+        )
+
+    df = pd.DataFrame(rows, columns=columns)
+    buf = io.StringIO()
+    df.to_csv(buf, index=False)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    return Response(
+        content=buf.getvalue().encode("utf-8-sig"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="current_holdings_{stamp}.csv"'},
     )
 
 

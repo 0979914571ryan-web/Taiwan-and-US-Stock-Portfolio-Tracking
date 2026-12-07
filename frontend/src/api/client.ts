@@ -379,6 +379,8 @@ export const api = {
   testAiConnection: () => request<AITestResponse>('/api/settings/test-ai', { method: 'POST' }),
   exportBackup: (format: 'json' | 'csv') =>
     downloadFile(`/api/settings/export?format=${format}`, `portfolio_backup.${format}`),
+  exportHoldings: () =>
+    downloadFile('/api/settings/export-holdings', 'current_holdings.csv'),
   restoreBackup: (file: File, replaceExisting = false) => {
     const fd = new FormData()
     fd.append('file', file)
