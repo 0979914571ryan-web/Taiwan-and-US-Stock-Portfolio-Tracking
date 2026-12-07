@@ -11,22 +11,48 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoginPage } from './pages/LoginPage'
 import { DashboardPage } from './pages/DashboardPage'
 
-const HoldingsPage = lazy(() =>
+const LAZY_RELOAD_KEY = '__portfolio_lazy_reload_ts'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await importer()
+    } catch (err) {
+      try {
+        const now = Date.now()
+        const last = Number(sessionStorage.getItem(LAZY_RELOAD_KEY) || '0')
+        if (now - last >= 15000) {
+          sessionStorage.setItem(LAZY_RELOAD_KEY, String(now))
+          window.location.reload()
+          return await new Promise<{ default: T }>(() => {})
+        }
+      } catch {
+        // fall through to ErrorBoundary
+      }
+      throw err
+    }
+  })
+}
+
+const HoldingsPage = lazyWithRetry(() =>
   import('./pages/HoldingsPage').then((m) => ({ default: m.HoldingsPage }))
 )
-const TransactionsPage = lazy(() =>
+const TransactionsPage = lazyWithRetry(() =>
   import('./pages/TransactionsPage').then((m) => ({ default: m.TransactionsPage }))
 )
-const BenchmarkPage = lazy(() =>
+const BenchmarkPage = lazyWithRetry(() =>
   import('./pages/BenchmarkPage').then((m) => ({ default: m.BenchmarkPage }))
 )
-const LeveragePage = lazy(() =>
+const LeveragePage = lazyWithRetry(() =>
   import('./pages/LeveragePage').then((m) => ({ default: m.LeveragePage }))
 )
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
-const AdminPage = lazy(() =>
+const AdminPage = lazyWithRetry(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 )
 

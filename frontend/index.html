@@ -21,7 +21,71 @@
     />
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-blue-500/30">
-    <div id="root"></div>
+    <div id="root">
+      <div id="__boot_splash" style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:Inter,Noto Sans TC,sans-serif;font-size:13px;color:#94a3b8;">
+        載入系統中...
+      </div>
+    </div>
+    <script>
+      (function () {
+        var RELOAD_KEY = '__portfolio_boot_reload_ts';
+        function tryHardReload() {
+          try {
+            var now = Date.now();
+            var last = Number(sessionStorage.getItem(RELOAD_KEY) || '0');
+            if (now - last < 15000) return false;
+            sessionStorage.setItem(RELOAD_KEY, String(now));
+          } catch (e) {}
+          var url = new URL(window.location.href);
+          url.searchParams.set('_v', String(Date.now()));
+          window.location.replace(url.toString());
+          return true;
+        }
+        function showBootFallback(reason) {
+          var root = document.getElementById('root');
+          if (!root || window.__APP_MOUNTED__) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:Inter,Noto Sans TC,sans-serif;text-align:center;">' +
+            '<div style="max-width:340px;width:100%;padding:24px;border-radius:16px;border:1px solid rgba(148,163,184,0.25);background:rgba(19,28,49,0.9);color:#f1f5f9;">' +
+            '<div style="font-size:15px;font-weight:700;margin-bottom:8px;">網站剛完成版本更新</div>' +
+            '<div style="font-size:12px;color:#94a3b8;margin-bottom:16px;line-height:1.6;">' +
+            (reason || '瀏覽器快取與最新版本不同步，請點擊下方按鈕重新載入。') +
+            '</div>' +
+            '<button id="__boot_reload_btn" type="button" style="background:#2563eb;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-size:13px;font-weight:600;cursor:pointer;">重新載入網站</button>' +
+            '</div></div>';
+          var btn = document.getElementById('__boot_reload_btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              try { sessionStorage.removeItem(RELOAD_KEY); } catch (e) {}
+              var url = new URL(window.location.href);
+              url.searchParams.set('_v', String(Date.now()));
+              window.location.replace(url.toString());
+            });
+          }
+        }
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__APP_MOUNTED__) return;
+            var t = ev && ev.target;
+            var src = t && (t.src || t.href);
+            if (src && String(src).indexOf('/assets/') !== -1) {
+              if (!tryHardReload()) {
+                showBootFallback('偵測到舊版快取資源，請點擊按鈕重新載入最新版本。');
+              }
+            }
+          },
+          true
+        );
+        window.setTimeout(function () {
+          if (!window.__APP_MOUNTED__) {
+            if (!tryHardReload()) {
+              showBootFallback('頁面載入逾時或快取未同步，請點擊按鈕重新載入。');
+            }
+          }
+        }, 4000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
