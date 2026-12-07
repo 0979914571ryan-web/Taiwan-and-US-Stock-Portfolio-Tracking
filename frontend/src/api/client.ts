@@ -195,17 +195,17 @@ export const api = {
   // Auth
   authStatus: () => request<AuthStatus>('/api/auth/status'),
   setup: (username: string, password: string) =>
-    request<{ access_token: string; user_id: number; username: string; is_admin: boolean }>('/api/auth/setup', {
+    request<{ access_token: string; user_id: number; username: string; is_admin: boolean; is_viewer?: boolean }>('/api/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
   register: (username: string, password: string) =>
-    request<{ access_token: string; user_id: number; username: string; is_admin: boolean }>('/api/auth/register', {
+    request<{ access_token: string; user_id: number; username: string; is_admin: boolean; is_viewer?: boolean }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
   login: (username: string, password: string) =>
-    request<{ access_token: string; user_id: number; username: string; is_admin: boolean }>('/api/auth/login', {
+    request<{ access_token: string; user_id: number; username: string; is_admin: boolean; is_viewer?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
@@ -214,17 +214,17 @@ export const api = {
   // Admin Console
   adminOverview: (forceRefresh = false) =>
     request<AdminOverviewResponse>(`/api/admin/overview?force_refresh=${forceRefresh}`),
-  adminCreateUser: (payload: { username: string; password: string; is_admin: boolean }) =>
+  adminCreateUser: (payload: { username: string; password: string; is_admin: boolean; is_viewer?: boolean }) =>
     request<AdminUserDetail>('/api/admin/users', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  adminUpdateUserRole: (userId: number, is_admin: boolean) =>
-    request<{ id: number; username: string; is_admin: boolean; message: string }>(
+  adminUpdateUserRole: (userId: number, payload: { is_admin: boolean; is_viewer: boolean }) =>
+    request<{ id: number; username: string; is_admin: boolean; is_viewer: boolean; message: string }>(
       `/api/admin/users/${userId}/role`,
       {
         method: 'PUT',
-        body: JSON.stringify({ is_admin }),
+        body: JSON.stringify(payload),
       }
     ),
   adminResetUserPassword: (userId: number, new_password: string) =>

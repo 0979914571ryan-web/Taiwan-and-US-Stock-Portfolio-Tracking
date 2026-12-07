@@ -13,7 +13,6 @@ import {
   Search,
   Shield,
   ShieldAlert,
-  ShieldOff,
   Sparkles,
   Trash2,
   UserPlus,
@@ -28,7 +27,8 @@ import { usePreferences } from '../context/PreferencesContext'
 import type { AdminUserDetail } from '../types/api'
 import { formatDateTime, formatPct } from '../utils/format'
 
-type RoleFilter = 'ALL' | 'ADMIN' | 'USER' | 'RISK'
+type RoleFilter = 'ALL' | 'ADMIN' | 'VIEWER' | 'USER' | 'RISK'
+type AssignableRole = 'USER' | 'VIEWER' | 'ADMIN'
 
 function formatBuildTime(iso: string): string {
   try {
@@ -63,7 +63,7 @@ export const AdminPage: React.FC = () => {
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newConfirmPw, setNewConfirmPw] = useState('')
-  const [newIsAdmin, setNewIsAdmin] = useState(false)
+  const [newRole, setNewRole] = useState<AssignableRole>('USER')
   const [createErr, setCreateErr] = useState<string | null>(null)
 
   const [resetTarget, setResetTarget] = useState<AdminUserDetail | null>(null)
@@ -96,14 +96,15 @@ export const AdminPage: React.FC = () => {
       api.adminCreateUser({
         username: newUsername.trim(),
         password: newPassword,
-        is_admin: newIsAdmin,
+        is_admin: newRole === 'ADMIN',
+        is_viewer: newRole === 'VIEWER',
       }),
     onSuccess: (u) => {
       setCreateOpen(false)
       setNewUsername('')
       setNewPassword('')
       setNewConfirmPw('')
-      setNewIsAdmin(false)
+      setNewRole('USER')
       setCreateErr(null)
       setNotice({ ok: true, text: `已成功建立用戶「${u.username}」` })
       refreshAllAdminQueries()
@@ -114,8 +115,11 @@ export const AdminPage: React.FC = () => {
   })
 
   const roleMut = useMutation({
-    mutationFn: ({ userId, isAdmin }: { userId: number; isAdmin: boolean }) =>
-      api.adminUpdateUserRole(userId, isAdmin),
+    mutationFn: ({ userId, role }: { userId: number; role: AssignableRole }) =>
+      api.adminUpdateUserRole(userId, {
+        is_admin: role === 'ADMIN',
+        is_viewer: role === 'VIEWER',
+      }),
     onSuccess: (res) => {
       setNotice({ ok: true, text: res.message })
       refreshAllAdminQueries()
@@ -171,7 +175,8 @@ export const AdminPage: React.FC = () => {
     const list = overview?.users || []
     return list.filter((u) => {
       if (roleFilter === 'ADMIN' && !u.is_admin) return false
-      if (roleFilter === 'USER' && u.is_admin) return false
+      if (roleFilter === 'VIEWER' && (!u.is_viewer || u.is_admin)) return false
+      if (roleFilter === 'USER' && (u.is_admin || u.is_viewer)) return false
       if (roleFilter === 'RISK' && !u.has_risk_alert) return false
       if (search.trim()) {
         const q = search.trim().toLowerCase()
@@ -294,7 +299,9 @@ export const AdminPage: React.FC = () => {
           </div>
           <div className="mt-2 text-2xl font-bold tabular-nums">{overview.total_users} 位</div>
           <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            管理員 {overview.admin_count} 位 · 有交易 {overview.active_users_count} 位
+            管理員 {overview.admin_count} 位
+            {(overview.viewer_count ?? 0) > 0 ? ` · 檢視者 ${overview.viewer_count} 位` : ''} · 有交易{' '}
+            {overview.active_users_count} 位
           </div>
         </div>
 
@@ -386,6 +393,7 @@ export const AdminPage: React.FC = () => {
                 [
                   { key: 'ALL', label: '全部' },
                   { key: 'ADMIN', label: '管理員' },
+                  { key: 'VIEWER', label: '檢視者' },
                   { key: 'USER', label: '一般用戶' },
                   { key: 'RISK', label: '警戒中' },
                 ] as const
@@ -440,6 +448,11 @@ export const AdminPage: React.FC = () => {
                             <span className="inline-flex items-center gap-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 text-[10px] font-semibold">
                               <Shield className="h-2.5 w-2.5" />
                               管理員
+                            </span>
+                          ) : u.is_viewer ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-400 px-1.5 py-0.5 text-[10px] font-semibold">
+                              <Eye className="h-2.5 w-2.5" />
+                              檢視者
                             </span>
                           ) : (
                             <span className="rounded-md bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 text-[10px] font-medium">
@@ -536,21 +549,22 @@ export const AdminPage: React.FC = () => {
 
                           {!isSelf && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  roleMut.mutate({ userId: u.id, isAdmin: !u.is_admin })
+                              <select
+                                value={u.is_admin ? 'ADMIN' : u.is_viewer ? 'VIEWER' : 'USER'}
+                                onChange={(e) =>
+                                  roleMut.mutate({
+                                    userId: u.id,
+                                    role: e.target.value as AssignableRole,
+                                  })
                                 }
                                 disabled={roleMut.isPending}
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-indigo-500 hover:border-indigo-500/40 transition"
-                                title={u.is_admin ? '降為一般用戶' : '升為管理員'}
+                                aria-label={`切換 ${u.username} 角色`}
+                                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 focus:border-indigo-500 focus:outline-none disabled:opacity-50"
                               >
-                                {u.is_admin ? (
-                                  <ShieldOff className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Shield className="h-3.5 w-3.5" />
-                                )}
-                              </button>
+                                <option value="USER">一般用戶</option>
+                                <option value="VIEWER">檢視者</option>
+                                <option value="ADMIN">管理員</option>
+                              </select>
 
                               <button
                                 type="button"
@@ -698,15 +712,20 @@ export const AdminPage: React.FC = () => {
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                 />
               </div>
-              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={newIsAdmin}
-                  onChange={(e) => setNewIsAdmin(e.target.checked)}
-                  className="rounded text-indigo-600"
-                />
-                <span>賦予管理員權限（可進入管理員後台與切換檢視用戶）</span>
-              </label>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  帳號角色權限
+                </label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as AssignableRole)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                >
+                  <option value="USER">一般用戶（僅管理自己的資料）</option>
+                  <option value="VIEWER">檢視者（可檢視所有用戶資料，唯讀不可修改）</option>
+                  <option value="ADMIN">管理員（完整管理員後台與切換編輯權限）</option>
+                </select>
+              </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"

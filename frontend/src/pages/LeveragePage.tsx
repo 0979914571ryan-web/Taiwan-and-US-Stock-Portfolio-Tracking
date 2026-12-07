@@ -16,6 +16,7 @@ import {
 import { api } from '../api/client'
 import { AlertBanner } from '../components/AlertBanner'
 import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
+import { useAuth } from '../context/AuthContext'
 import { usePreferences } from '../context/PreferencesContext'
 import type { HoldingItem, TransactionPayload, TxType } from '../types/api'
 import { formatMoney, formatNumber } from '../utils/format'
@@ -75,6 +76,8 @@ function ratioStatus(ratio: number | null, alertThreshold = 150) {
 
 export const LeveragePage: React.FC = () => {
   const queryClient = useQueryClient()
+  const { status } = useAuth()
+  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
   const { formatVal, pnlText, refetchIntervalMs } = usePreferences()
 
   const [simMode, setSimMode] = useState<'market' | 'custom'>('market')
@@ -1085,6 +1088,7 @@ export const LeveragePage: React.FC = () => {
                       </div>
                     </div>
 
+                    {!isViewer && (
                     <div className="flex flex-wrap gap-1.5">
                       {isMargin && (
                         <>
@@ -1123,6 +1127,7 @@ export const LeveragePage: React.FC = () => {
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
                 )
               })}
@@ -1226,6 +1231,9 @@ export const LeveragePage: React.FC = () => {
                         )}
                       </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap">
+                        {isViewer ? (
+                          <span className="text-[11px] text-slate-400">唯讀</span>
+                        ) : (
                         <div className="inline-flex flex-wrap justify-end gap-1">
                           {isMargin && (
                             <>
@@ -1264,6 +1272,7 @@ export const LeveragePage: React.FC = () => {
                             </button>
                           )}
                         </div>
+                        )}
                       </td>
                     </tr>
                   )

@@ -16,6 +16,7 @@ class AuthStatusResponse(BaseModel):
     user_id: Optional[int] = None
     username: Optional[str] = None
     is_admin: bool = False
+    is_viewer: bool = False
     allow_public_registration: bool = True
 
 
@@ -59,12 +60,14 @@ class TokenResponse(BaseModel):
     user_id: int = 0
     username: str
     is_admin: bool = False
+    is_viewer: bool = False
 
 
 class AdminUserSummary(BaseModel):
     id: int
     username: str
     is_admin: bool
+    is_viewer: bool = False
     transaction_count: int = 0
     created_at: datetime
 
@@ -73,6 +76,7 @@ class AdminCreateUserRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=64)
     password: str = Field(..., min_length=6, max_length=72)
     is_admin: bool = False
+    is_viewer: bool = False
 
     @field_validator("password")
     @classmethod
@@ -81,7 +85,8 @@ class AdminCreateUserRequest(BaseModel):
 
 
 class AdminUpdateRoleRequest(BaseModel):
-    is_admin: bool
+    is_admin: bool = False
+    is_viewer: bool = False
 
 
 class AdminResetPasswordRequest(BaseModel):
@@ -97,6 +102,7 @@ class AdminUserDetail(BaseModel):
     id: int
     username: str
     is_admin: bool
+    is_viewer: bool = False
     created_at: datetime
     transaction_count: int = 0
     dividend_count: int = 0
@@ -115,6 +121,7 @@ class AdminOverviewResponse(BaseModel):
     generated_at: datetime
     total_users: int
     admin_count: int
+    viewer_count: int = 0
     active_users_count: int
     total_transactions: int
     total_dividends: int

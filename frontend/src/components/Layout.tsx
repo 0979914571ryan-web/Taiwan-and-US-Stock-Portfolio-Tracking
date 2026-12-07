@@ -55,12 +55,14 @@ export const Layout: React.FC = () => {
   }
 
   const isAdmin = Boolean(status?.is_admin)
+  const isViewer = Boolean(status?.is_viewer) && !isAdmin
+  const canSwitchUser = isAdmin || isViewer
   const navItems = isAdmin ? [...NAV_ITEMS, ADMIN_NAV_ITEM] : NAV_ITEMS
 
   const { data: adminUsers = [] } = useQuery({
     queryKey: ['admin-users'],
     queryFn: () => api.listUsers(),
-    enabled: isAdmin,
+    enabled: canSwitchUser,
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,
     refetchOnWindowFocus: true,
@@ -159,12 +161,12 @@ export const Layout: React.FC = () => {
         </nav>
 
         <div className="border-t border-slate-200 dark:border-slate-800/80 p-4 space-y-3">
-          {/* Admin User Switcher */}
-          {isAdmin && (
+          {/* Admin / Viewer User Switcher */}
+          {canSwitchUser && (
             <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-2.5 space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
                 <Users className="h-3.5 w-3.5" />
-                <span>切換用戶頁面 ({adminUsers.length})</span>
+                <span>切換檢視用戶 ({adminUsers.length})</span>
               </div>
               <select
                 value={actingUser ? String(actingUser.id) : 'self'}
@@ -173,7 +175,7 @@ export const Layout: React.FC = () => {
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 focus:border-indigo-500 focus:outline-none"
               >
                 <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="self">
-                  我的管理員頁面 ({status?.username})
+                  {isAdmin ? `我的管理員頁面 (${status?.username})` : `我的檢視者頁面 (${status?.username})`}
                 </option>
                 {adminUsers
                   .filter((u) => u.id !== status?.user_id)
@@ -195,6 +197,12 @@ export const Layout: React.FC = () => {
                 <span className="inline-flex items-center gap-0.5 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
                   <Shield className="h-2.5 w-2.5" />
                   管理員
+                </span>
+              )}
+              {isViewer && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400 shrink-0">
+                  <Eye className="h-2.5 w-2.5" />
+                  檢視者
                 </span>
               )}
             </div>
@@ -239,15 +247,17 @@ export const Layout: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Mobile Admin User Switcher */}
-            {isAdmin && adminUsers.length > 1 && (
+            {/* Mobile Admin / Viewer User Switcher */}
+            {canSwitchUser && adminUsers.length > 1 && (
               <select
                 value={actingUser ? String(actingUser.id) : 'self'}
                 onChange={(e) => handleSwitchSelect(e.target.value)}
                 aria-label="手機版切換用戶頁面"
-                className="lg:hidden max-w-[84px] sm:max-w-[120px] rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-1.5 sm:px-2 py-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-300"
+                className="lg:hidden max-w-[88px] sm:max-w-[128px] rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-1.5 sm:px-2 py-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-300"
               >
-                <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="self">管理員</option>
+                <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="self">
+                  {isAdmin ? '管理員' : '檢視者'}
+                </option>
                 {adminUsers
                   .filter((u) => u.id !== status?.user_id)
                   .map((u) => (
@@ -316,28 +326,62 @@ export const Layout: React.FC = () => {
           </div>
         </header>
 
-        {/* Admin Impersonation Banner */}
-        {isAdmin && actingUser && (
-          <div className="border-b border-indigo-500/30 bg-indigo-600/15 dark:bg-indigo-500/15 px-4 lg:px-8 py-2.5">
+        {/* Admin Impersonation / Viewer Read-Only Banner */}
+        {(isAdmin && actingUser) || isViewer ? (
+          <div
+            className={`border-b px-4 lg:px-8 py-2.5 ${
+              isViewer
+                ? 'border-sky-500/30 bg-sky-600/10 dark:bg-sky-500/15'
+                : 'border-indigo-500/30 bg-indigo-600/15 dark:bg-indigo-500/15'
+            }`}
+          >
             <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-medium">
-                <Eye className="h-4 w-4 shrink-0" />
-                <span>
-                  管理員切換檢視中：目前頁面資料屬於用戶{' '}
-                  <strong className="font-bold underline decoration-indigo-400/60">{actingUser.username}</strong>
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => switchToUser(null)}
-                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 py-1 text-xs font-semibold text-white transition shadow-sm"
+              <div
+                className={`flex items-center gap-2 font-medium ${
+                  isViewer
+                    ? 'text-sky-700 dark:text-sky-300'
+                    : 'text-indigo-700 dark:text-indigo-300'
+                }`}
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                返回管理員頁面
-              </button>
+                <Eye className="h-4 w-4 shrink-0" />
+                {isViewer ? (
+                  <span>
+                    檢視者唯讀模式（不可修改）：
+                    {actingUser ? (
+                      <>
+                        目前檢視用戶{' '}
+                        <strong className="font-bold underline decoration-sky-400/60">
+                          {actingUser.username}
+                        </strong>
+                      </>
+                    ) : (
+                      '請從側邊欄或上方選單選擇任一用戶檢視資料'
+                    )}
+                  </span>
+                ) : (
+                  <span>
+                    管理員切換檢視中：目前頁面資料屬於用戶{' '}
+                    <strong className="font-bold underline decoration-indigo-400/60">
+                      {actingUser?.username}
+                    </strong>
+                  </span>
+                )}
+              </div>
+              {actingUser && (
+                <button
+                  type="button"
+                  onClick={() => switchToUser(null)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold text-white transition shadow-sm ${
+                    isViewer ? 'bg-sky-600 hover:bg-sky-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                  }`}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  {isViewer ? '返回檢視者頁面' : '返回管理員頁面'}
+                </button>
+              )}
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Page Content */}
         <main key={location.pathname} className="page-enter flex-1 min-w-0 px-3 sm:px-4 md:px-6 lg:px-8 py-4 sm:py-5 md:py-6 max-w-[1440px] w-full mx-auto">

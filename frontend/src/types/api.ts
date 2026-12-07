@@ -4,6 +4,7 @@ export interface AuthStatus {
   user_id?: number | null
   username: string | null
   is_admin?: boolean
+  is_viewer?: boolean
   allow_public_registration?: boolean
 }
 
@@ -11,6 +12,7 @@ export interface AdminUserSummary {
   id: number
   username: string
   is_admin: boolean
+  is_viewer?: boolean
   transaction_count: number
   created_at: string
 }
@@ -19,6 +21,7 @@ export interface AdminUserDetail {
   id: number
   username: string
   is_admin: boolean
+  is_viewer?: boolean
   created_at: string
   transaction_count: number
   dividend_count: number
@@ -37,6 +40,7 @@ export interface AdminOverviewResponse {
   generated_at: string
   total_users: number
   admin_count: number
+  viewer_count?: number
   active_users_count: number
   total_transactions: number
   total_dividends: number

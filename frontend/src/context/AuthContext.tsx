@@ -94,7 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const s = await api.authStatus()
       setStatus(s)
       saveCachedAuthStatus(s)
-      if (!s.authenticated || !s.is_admin) {
+      if (!s.authenticated || (!s.is_admin && !s.is_viewer)) {
         clearActingState()
       }
       if (!s.authenticated) {
@@ -106,7 +106,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Only kick out to login if we had no cached authenticated session
       // or if the server explicitly rejected the token (handled by portfolio:unauthorized).
       if (!initialCachedAuth.current?.authenticated) {
-        setStatus({ needs_setup: false, authenticated: false, username: null, is_admin: false })
+        setStatus({ needs_setup: false, authenticated: false, username: null, is_admin: false, is_viewer: false })
         clearCachedAuthStatus()
         clearActingState()
       }
@@ -129,7 +129,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       queryClient.clear()
       setStatus((prev) =>
         prev?.authenticated
-          ? { needs_setup: false, authenticated: false, username: null, is_admin: false }
+          ? { needs_setup: false, authenticated: false, username: null, is_admin: false, is_viewer: false }
           : prev
       )
     }
@@ -149,6 +149,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
+      is_viewer: Boolean(res.is_viewer),
     }
     saveCachedAuthStatus(nextStatus)
     setStatus(nextStatus)
@@ -166,6 +167,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
+      is_viewer: Boolean(res.is_viewer),
     }
     saveCachedAuthStatus(nextStatus)
     setStatus(nextStatus)
@@ -183,6 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user_id: res.user_id,
       username: res.username,
       is_admin: res.is_admin,
+      is_viewer: Boolean(res.is_viewer),
     }
     saveCachedAuthStatus(nextStatus)
     setStatus(nextStatus)

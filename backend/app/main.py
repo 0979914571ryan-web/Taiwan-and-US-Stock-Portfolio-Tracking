@@ -66,6 +66,8 @@ def _ensure_multi_user_schema() -> None:
             ).fetchone()
             if row:
                 conn.execute(text("UPDATE users SET is_admin = TRUE WHERE id = :uid"), {"uid": row[0]})
+        if "is_viewer" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_viewer BOOLEAN NOT NULL DEFAULT FALSE"))
 
         # Find admin user id for backfilling existing accounts
         admin_row = conn.execute(

@@ -45,7 +45,7 @@ def get_admin_overview(
     ai_cfg = get_effective_ai_config(db)
     today = today_taipei()
 
-    users = db.query(User).order_by(User.is_admin.desc(), User.id.asc()).all()
+    users = db.query(User).order_by(User.is_admin.desc(), User.is_viewer.desc(), User.id.asc()).all()
     all_accounts = db.query(Account).all()
     all_txs = db.query(Transaction).all()
     all_divs = db.query(Dividend).all()
@@ -136,6 +136,7 @@ def get_admin_overview(
                 id=u.id,
                 username=u.username,
                 is_admin=bool(u.is_admin),
+                is_viewer=bool(u.is_viewer),
                 created_at=u.created_at,
                 transaction_count=len(u_txs_orm),
                 dividend_count=len(u_divs_orm),
@@ -155,6 +156,7 @@ def get_admin_overview(
         generated_at=datetime.now(timezone.utc).replace(tzinfo=None),
         total_users=len(users),
         admin_count=sum(1 for u in users if u.is_admin),
+        viewer_count=sum(1 for u in users if u.is_viewer and not u.is_admin),
         active_users_count=active_users,
         total_transactions=len(all_txs),
         total_dividends=len(all_divs),
@@ -186,10 +188,13 @@ def admin_create_user(
     if existing:
         raise HTTPException(status_code=400, detail=f"帳號「{username}」已存在")
 
+    is_admin = bool(payload.is_admin)
+    is_viewer = bool(payload.is_viewer) and not is_admin
     user = User(
         username=username,
         password_hash=hash_password(payload.password),
-        is_admin=bool(payload.is_admin),
+        is_admin=is_admin,
+        is_viewer=is_viewer,
     )
     db.add(user)
     db.commit()
@@ -199,6 +204,7 @@ def admin_create_user(
         id=user.id,
         username=user.username,
         is_admin=bool(user.is_admin),
+        is_viewer=bool(user.is_viewer),
         created_at=user.created_at,
     )
 
@@ -214,21 +220,27 @@ def admin_update_user_role(
     if not target:
         raise HTTPException(status_code=404, detail="找不到指定用戶")
 
-    if target.id == current_admin.id and not payload.is_admin:
+    next_is_admin = bool(payload.is_admin)
+    next_is_viewer = bool(payload.is_viewer) and not next_is_admin
+
+    if target.id == current_admin.id and not next_is_admin:
         raise HTTPException(status_code=400, detail="無法取消自己的管理員權限")
 
-    if target.is_admin and not payload.is_admin:
+    if target.is_admin and not next_is_admin:
         admin_count = db.query(User).filter(User.is_admin == True).count()  # noqa: E712
         if admin_count <= 1:
             raise HTTPException(status_code=400, detail="系統至少必須保留一位管理員")
 
-    target.is_admin = bool(payload.is_admin)
+    target.is_admin = next_is_admin
+    target.is_viewer = next_is_viewer
     db.commit()
+    role_label = "管理員" if target.is_admin else ("檢視者" if target.is_viewer else "一般用戶")
     return {
         "id": target.id,
         "username": target.username,
         "is_admin": bool(target.is_admin),
-        "message": f"已將「{target.username}」設為{'管理員' if target.is_admin else '一般用戶'}",
+        "is_viewer": bool(target.is_viewer),
+        "message": f"已將「{target.username}」設為{role_label}",
     }
 
 

@@ -1837,6 +1837,10 @@ export const SettingsPage: React.FC = () => {
                   <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
                     <Shield className="h-3 w-3" /> 系統管理員
                   </span>
+                ) : status?.is_viewer ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                    檢視者（唯讀）
+                  </span>
                 ) : (
                   <span className="inline-flex items-center rounded-full bg-slate-200 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold">
                     一般用戶

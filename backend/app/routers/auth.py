@@ -10,7 +10,7 @@ from app.auth import (
     get_current_user,
     get_optional_user,
     hash_password,
-    require_admin,
+    require_admin_or_viewer,
     set_auth_cookie,
     verify_password,
 )
@@ -42,6 +42,7 @@ def auth_status(
         user_id=current_user.id if current_user else None,
         username=current_user.username if current_user else None,
         is_admin=bool(current_user.is_admin) if current_user else False,
+        is_viewer=bool(current_user.is_viewer) if current_user else False,
         allow_public_registration=bool(get_settings().allow_public_registration),
     )
 
@@ -73,6 +74,7 @@ def initial_setup(
         user_id=user.id,
         username=user.username,
         is_admin=user.is_admin,
+        is_viewer=bool(user.is_viewer),
     )
 
 
@@ -119,6 +121,7 @@ def register_user(
         user_id=user.id,
         username=user.username,
         is_admin=user.is_admin,
+        is_viewer=bool(user.is_viewer),
     )
 
 
@@ -143,6 +146,7 @@ def login(
         user_id=user.id,
         username=user.username,
         is_admin=user.is_admin,
+        is_viewer=bool(user.is_viewer),
     )
 
 
@@ -171,10 +175,10 @@ def change_password(
 @router.get("/users", response_model=List[AdminUserSummary])
 def list_users_for_admin(
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_viewer),
 ):
-    """Admin-only endpoint listing all registered users and their transaction counts."""
-    users = db.query(User).order_by(User.is_admin.desc(), User.id.asc()).all()
+    """Admin/Viewer endpoint listing all registered users and their transaction counts."""
+    users = db.query(User).order_by(User.is_admin.desc(), User.is_viewer.desc(), User.id.asc()).all()
     tx_counts = dict(
         db.query(Account.user_id, func.count(Transaction.id))
         .join(Transaction, Transaction.account_id == Account.id)
@@ -186,6 +190,7 @@ def list_users_for_admin(
             id=u.id,
             username=u.username,
             is_admin=bool(u.is_admin),
+            is_viewer=bool(u.is_viewer),
             transaction_count=int(tx_counts.get(u.id, 0)),
             created_at=u.created_at,
         )

@@ -6,6 +6,7 @@ import { BulkEditTransactionsModal } from '../components/BulkEditTransactionsMod
 import { ImportWizardModal } from '../components/ImportWizardModal'
 import { ModalPortal } from '../components/ModalPortal'
 import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
+import { useAuth } from '../context/AuthContext'
 import { usePreferences } from '../context/PreferencesContext'
 import type { Transaction, TransactionBulkUpdatePayload, TransactionPayload } from '../types/api'
 import { formatExactMoney, formatExactNumber, TX_TYPE_LABELS } from '../utils/format'
@@ -19,6 +20,8 @@ function cleanDividendNote(note?: string | null): string {
 
 export const TransactionsPage: React.FC = () => {
   const queryClient = useQueryClient()
+  const { status } = useAuth()
+  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
   const { pnlText, refetchIntervalMs } = usePreferences()
   const [subTab, setSubTab] = useState<'transactions' | 'dividends'>('transactions')
   const [typeFilter, setTypeFilter] = useState<string>('')
@@ -265,6 +268,7 @@ export const TransactionsPage: React.FC = () => {
             新增或匯入交易後即時以 FIFO 重算持倉、歷史曲線與配息紀錄
           </p>
         </div>
+        {!isViewer && (
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
           {totalCount > 0 && (
             <button
@@ -322,6 +326,7 @@ export const TransactionsPage: React.FC = () => {
             新增交易
           </button>
         </div>
+        )}
       </div>
 
       {statusNotice && (
@@ -620,30 +625,36 @@ export const TransactionsPage: React.FC = () => {
                         {!t.loan_amount && !t.collateral_haircut ? '—' : ''}
                       </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => {
-                            setEditingTx(t)
-                            setFormOpen(true)
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 transition"
-                          title="編輯"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() =>
-                            setConfirmState({
-                              title: '刪除交易紀錄',
-                              message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
-                              confirmLabel: '刪除',
-                              onConfirm: () => deleteTxMut.mutate(t.id),
-                            })
-                          }
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 ml-1 transition"
-                          title="刪除"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!isViewer ? (
+                          <>
+                            <button
+                              onClick={() => {
+                                setEditingTx(t)
+                                setFormOpen(true)
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-blue-500 hover:bg-blue-500/10 transition"
+                              title="編輯"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirmState({
+                                  title: '刪除交易紀錄',
+                                  message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
+                                  confirmLabel: '刪除',
+                                  onConfirm: () => deleteTxMut.mutate(t.id),
+                                })
+                              }
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 ml-1 transition"
+                              title="刪除"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">唯讀</span>
+                        )}
                       </td>
                     </tr>
                     )
@@ -776,34 +787,36 @@ export const TransactionsPage: React.FC = () => {
                             <span>折數 {formatExactNumber(t.collateral_haircut * 100)}%</span>
                           ) : null}
                         </div>
-                        <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingTx(t)
-                              setFormOpen(true)
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                            編輯
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmState({
-                                title: '刪除交易紀錄',
-                                message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
-                                confirmLabel: '刪除',
-                                onConfirm: () => deleteTxMut.mutate(t.id),
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            刪除
-                          </button>
-                        </div>
+                        {!isViewer && (
+                          <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-800">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTx(t)
+                                setFormOpen(true)
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs font-semibold text-blue-600 dark:text-blue-400"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              編輯
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmState({
+                                  title: '刪除交易紀錄',
+                                  message: `確定要刪除 ${t.trade_date} ${t.symbol}${t.name && t.name !== t.symbol ? ` ${t.name}` : ''} 的交易紀錄嗎？`,
+                                  confirmLabel: '刪除',
+                                  onConfirm: () => deleteTxMut.mutate(t.id),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              刪除
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -865,20 +878,24 @@ export const TransactionsPage: React.FC = () => {
                       {cleanDividendNote(d.note)}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() =>
-                          setConfirmState({
-                            title: '刪除股利紀錄',
-                            message: `確定要刪除 ${d.pay_date} ${d.symbol} 的股利紀錄嗎？`,
-                            confirmLabel: '刪除',
-                            onConfirm: () => deleteDivMut.mutate(d.id),
-                          })
-                        }
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
-                        title="刪除"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {!isViewer ? (
+                        <button
+                          onClick={() =>
+                            setConfirmState({
+                              title: '刪除股利紀錄',
+                              message: `確定要刪除 ${d.pay_date} ${d.symbol} 的股利紀錄嗎？`,
+                              confirmLabel: '刪除',
+                              onConfirm: () => deleteDivMut.mutate(d.id),
+                            })
+                          }
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
+                          title="刪除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">唯讀</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -911,21 +928,23 @@ export const TransactionsPage: React.FC = () => {
                         ? formatExactMoney(Math.floor(d.net_amount_twd + 1e-9), 'TWD', 0)
                         : `+${formatExactNumber(d.stock_shares)} 股`}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmState({
-                          title: '刪除股利紀錄',
-                          message: `確定要刪除 ${d.pay_date} ${d.symbol} 的股利紀錄嗎？`,
-                          confirmLabel: '刪除',
-                          onConfirm: () => deleteDivMut.mutate(d.id),
-                        })
-                      }
-                      className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 active:scale-95 transition"
-                      title="刪除"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {!isViewer && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmState({
+                            title: '刪除股利紀錄',
+                            message: `確定要刪除 ${d.pay_date} ${d.symbol} 的股利紀錄嗎？`,
+                            confirmLabel: '刪除',
+                            onConfirm: () => deleteDivMut.mutate(d.id),
+                          })
+                        }
+                        className="p-2 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 active:scale-95 transition"
+                        title="刪除"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
                 {(d.dividend_type === 'CASH' || cleanDividendNote(d.note)) && (
