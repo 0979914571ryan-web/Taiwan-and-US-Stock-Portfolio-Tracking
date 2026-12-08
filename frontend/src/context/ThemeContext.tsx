@@ -27,7 +27,12 @@ const ThemeContext = createContext<ThemeContextValue>({
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [themeStyle, setThemeState] = useState<ThemeStyle>(() => {
-    const saved = localStorage.getItem('portfolio_theme')
+    let saved: string | null = null
+    try {
+      saved = localStorage.getItem('portfolio_theme')
+    } catch {
+      saved = null
+    }
     if (saved === 'mint') return 'fashion'
     if (
       saved === 'dark' ||
@@ -56,7 +61,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const root = document.documentElement
     root.classList.toggle('dark', theme === 'dark')
     root.dataset.appearance = themeStyle
-    localStorage.setItem('portfolio_theme', themeStyle)
+    try {
+      localStorage.setItem('portfolio_theme', themeStyle)
+    } catch {
+      // ignore storage errors in private browsing / restricted tablet browsers
+    }
   }, [theme, themeStyle])
 
   const setTheme = (style: ThemeStyle) => setThemeState(style)

@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [react(), apiPreconnectPlugin(apiBaseUrl)],
     build: {
+      target: ['es2019', 'safari13', 'chrome79'],
       rollupOptions: {
         output: {
           manualChunks: {

@@ -30,12 +30,20 @@ const TOKEN_KEY = 'portfolio_jwt_token'
 const ACT_AS_KEY = 'portfolio_act_as_user_id'
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  try {
+    return localStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null
+  }
 }
 
 export function setStoredToken(token: string | null): void {
-  if (token) localStorage.setItem(TOKEN_KEY, token)
-  else localStorage.removeItem(TOKEN_KEY)
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // ignore storage errors in private browsing / restricted tablet browsers
+  }
 }
 
 export function getActAsUserId(): number | null {

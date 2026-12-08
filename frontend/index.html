@@ -36,9 +36,13 @@
             if (now - last < 15000) return false;
             sessionStorage.setItem(RELOAD_KEY, String(now));
           } catch (e) {}
-          var url = new URL(window.location.href);
-          url.searchParams.set('_v', String(Date.now()));
-          window.location.replace(url.toString());
+          try {
+            var url = new URL(window.location.href);
+            url.searchParams.set('_v', String(Date.now()));
+            window.location.replace(url.toString());
+          } catch (e) {
+            window.location.reload();
+          }
           return true;
         }
         function showBootFallback(reason) {
