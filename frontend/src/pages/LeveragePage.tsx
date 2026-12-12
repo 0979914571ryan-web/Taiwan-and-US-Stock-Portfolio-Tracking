@@ -18,6 +18,7 @@ import { AlertBanner } from '../components/AlertBanner'
 import { type StockSuggestion, TransactionFormModal } from '../components/TransactionFormModal'
 import { useAuth } from '../context/AuthContext'
 import { usePreferences } from '../context/PreferencesContext'
+import { useChartPreference } from '../hooks/useChartPreference'
 import type { HoldingItem, TransactionPayload, TxType } from '../types/api'
 import { formatMoney, formatNumber } from '../utils/format'
 import { refreshAllPortfolioData } from '../utils/refreshAll'
@@ -35,6 +36,23 @@ const MARKET_PRESETS = [
 
 const SCENARIO_DROPS = [-5, -10, -15, -20, -25, -30, -40, -50]
 const TARGET_RATIOS = [120, 130, 150, 160, 166]
+
+const isSimMode = (v: unknown): v is 'market' | 'custom' => v === 'market' || v === 'custom'
+const isMarketShockPct = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= -50 && v <= 0
+const isCustomShocks = (v: unknown): v is Record<string, number> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  return Object.entries(v as Record<string, unknown>).every(
+    ([k, val]) =>
+      typeof k === 'string' &&
+      typeof val === 'number' &&
+      Number.isFinite(val) &&
+      val >= -50 &&
+      val <= 20
+  )
+}
+const isTargetRatio = (v: unknown): v is number =>
+  typeof v === 'number' && TARGET_RATIOS.includes(v)
 
 /** Taiwan brokerage rule: truncate maintenance ratio unconditionally to 2 decimal places. */
 function floorPct2(val: number): number {
@@ -80,10 +98,26 @@ export const LeveragePage: React.FC = () => {
   const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
   const { formatVal, pnlText, refetchIntervalMs } = usePreferences()
 
-  const [simMode, setSimMode] = useState<'market' | 'custom'>('market')
-  const [marketShockPct, setMarketShockPct] = useState<number>(-15)
-  const [customShocks, setCustomShocks] = useState<Record<string, number>>({})
-  const [targetRatio, setTargetRatio] = useState<number>(160)
+  const [simMode, setSimMode] = useChartPreference<'market' | 'custom'>(
+    'leverage_sim_mode',
+    'market',
+    isSimMode
+  )
+  const [marketShockPct, setMarketShockPct] = useChartPreference<number>(
+    'leverage_market_shock_pct',
+    -15,
+    isMarketShockPct
+  )
+  const [customShocks, setCustomShocks] = useChartPreference<Record<string, number>>(
+    'leverage_custom_shocks',
+    {},
+    isCustomShocks
+  )
+  const [targetRatio, setTargetRatio] = useChartPreference<number>(
+    'leverage_target_ratio',
+    160,
+    isTargetRatio
+  )
   const [quickModal, setQuickModal] = useState<{
     open: boolean
     prefill?: Partial<TransactionPayload>

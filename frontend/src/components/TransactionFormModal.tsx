@@ -467,6 +467,33 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
         : estNotional + effectiveEstFee + effectiveEstTax
       : 0
 
+  const parsedMarginRatio = parseFloat(marginRatio)
+  const effectiveMarginRatio =
+    Number.isFinite(parsedMarginRatio) && parsedMarginRatio >= 0 ? parsedMarginRatio : 0.6
+  const rawEstMarginLoan = isMarginBuy && estNotional > 0 ? estNotional * effectiveMarginRatio : 0
+  const autoEstMarginLoan =
+    isMarginBuy && estNotional > 0
+      ? effectiveMarket === 'TW' && rawEstMarginLoan >= 1000
+        ? Math.floor((rawEstMarginLoan + 1e-6) / 1000) * 1000
+        : Math.round(rawEstMarginLoan * 100) / 100
+      : 0
+  const effectiveEstMarginLoan =
+    isMarginBuy && estNotional > 0
+      ? loanAmount !== ''
+        ? Math.max(0, parseFloat(loanAmount) || 0)
+        : autoEstMarginLoan
+      : 0
+  const autoEstSelfFunded =
+    isMarginBuy && estNotional > 0
+      ? Math.max(0, Math.round((estNetSettlement - effectiveEstMarginLoan) * 100) / 100)
+      : 0
+  const effectiveEstSelfFunded =
+    isMarginBuy && estNotional > 0
+      ? selfFunded !== ''
+        ? Math.max(0, parseFloat(selfFunded) || 0)
+        : autoEstSelfFunded
+      : 0
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
@@ -981,6 +1008,33 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                     : `${formatMoney(estNetSettlement, 'USD', 2)}（自動依交易日匯率換算）`}
                 </span>
               </div>
+              {isMarginBuy && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      預估融資借款
+                      {loanAmount !== ''
+                        ? '（手動覆寫）'
+                        : `（${(effectiveMarginRatio * 100).toFixed(0)}%${effectiveMarket === 'TW' && rawEstMarginLoan >= 1000 ? '，仟元捨去' : ''}）`}
+                    </span>
+                    <span className="font-medium text-slate-700 dark:text-slate-200">
+                      {effectiveCurrency === 'TWD'
+                        ? formatTWD(effectiveEstMarginLoan)
+                        : formatMoney(effectiveEstMarginLoan, 'USD', 2)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                      預估融資自備款{selfFunded !== '' ? '（手動覆寫）' : ''}
+                    </span>
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                      {effectiveCurrency === 'TWD'
+                        ? formatTWD(effectiveEstSelfFunded)
+                        : formatMoney(effectiveEstSelfFunded, 'USD', 2)}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1091,49 +1145,78 @@ export const TransactionFormModal: React.FC<TransactionFormModalProps> = ({
                   </div>
                 )}
                 {isMarginBuy && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div>
-                      <label className="block text-slate-500 mb-1">融資成數</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        value={marginRatio}
-                        onChange={(e) => setMarginRatio(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
-                      />
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-slate-500 mb-1">融資成數</label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={marginRatio}
+                          onChange={(e) => setMarginRatio(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-500 mb-1">自備款</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={selfFunded}
+                          onChange={(e) => setSelfFunded(e.target.value)}
+                          placeholder={estNotional > 0 ? `自動：${autoEstSelfFunded}` : '自動計算'}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-500 mb-1">融資借款</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={loanAmount}
+                          onChange={(e) => setLoanAmount(e.target.value)}
+                          placeholder={estNotional > 0 ? `自動：${autoEstMarginLoan}` : '自動計算'}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-500 mb-1">年利率 (%)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={interestRate}
+                          onChange={(e) => setInterestRate(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-slate-500 mb-1">自備款</label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={selfFunded}
-                        onChange={(e) => setSelfFunded(e.target.value)}
-                        placeholder="自動計算"
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-500 mb-1">融資借款</label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={loanAmount}
-                        onChange={(e) => setLoanAmount(e.target.value)}
-                        placeholder="自動計算"
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-500 mb-1">年利率 (%)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={interestRate}
-                        onChange={(e) => setInterestRate(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums"
-                      />
-                    </div>
+                    {estNotional > 0 && (
+                      <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-3 py-2 tabular-nums space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium text-indigo-700 dark:text-indigo-300">
+                            融資自備款試算{selfFunded !== '' ? '（手動覆寫）' : '（買進總交割 − 融資借款）'}
+                          </span>
+                          <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                            {effectiveCurrency === 'TWD'
+                              ? formatTWD(effectiveEstSelfFunded)
+                              : formatMoney(effectiveEstSelfFunded, 'USD', 2)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>
+                            融資借款
+                            {loanAmount !== ''
+                              ? '（手動覆寫）'
+                              : `（成數 ${(effectiveMarginRatio * 100).toFixed(0)}%${effectiveMarket === 'TW' && rawEstMarginLoan >= 1000 ? '，仟元無條件捨去' : ''}）`}
+                          </span>
+                          <span className="font-medium text-slate-700 dark:text-slate-300">
+                            {effectiveCurrency === 'TWD'
+                              ? formatTWD(effectiveEstMarginLoan)
+                              : formatMoney(effectiveEstMarginLoan, 'USD', 2)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
