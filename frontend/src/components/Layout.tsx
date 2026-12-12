@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   BarChart3,
   Briefcase,
+  Calculator,
   Check,
   Clock,
   Eye,
@@ -32,6 +33,7 @@ const NAV_ITEMS = [
   { to: '/', label: '總覽儀表板', short: '總覽', icon: LayoutDashboard },
   { to: '/holdings', label: '持股明細', short: '持股', icon: Briefcase },
   { to: '/transactions', label: '交易與匯入', short: '交易', icon: ListOrdered },
+  { to: '/simulator', label: '損益試算', short: '試算', icon: Calculator },
   { to: '/leverage', label: '槓桿管理', short: '槓桿', icon: Gauge },
   { to: '/benchmark', label: '績效對比', short: '績效', icon: BarChart3 },
   { to: '/settings', label: '系統設定', short: '設定', icon: Settings },
@@ -105,6 +107,7 @@ export const Layout: React.FC = () => {
         ['transactions'],
         ['accounts'],
         ['default-account'],
+        ['paper-summary'],
         ['admin-overview'],
         ['admin-users'],
       ]
@@ -399,7 +402,7 @@ export const Layout: React.FC = () => {
 
       {/* Mobile & Tablet Bottom Navigation */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.08)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.35)]">
-        <div className={`grid ${isAdmin ? 'grid-cols-7' : 'grid-cols-6'} max-w-2xl mx-auto h-16 md:h-[68px] safe-bottom box-content`}>
+        <div className={`grid ${isAdmin ? 'grid-cols-8' : 'grid-cols-7'} max-w-2xl mx-auto h-16 md:h-[68px] safe-bottom box-content`}>
           {navItems.map(({ to, short, icon: Icon }) => (
             <NavLink
               key={to}
@@ -417,10 +420,12 @@ export const Layout: React.FC = () => {
               {({ isActive }) => (
                 <>
                   {isActive && (
-                    <span className="absolute top-0 inset-x-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400" />
+                    <span className="absolute top-0 inset-x-2 sm:inset-x-3 h-0.5 rounded-full bg-blue-600 dark:bg-blue-400" />
                   )}
                   <span
-                    className={`flex items-center justify-center rounded-xl px-2.5 py-1 transition-colors ${
+                    className={`flex items-center justify-center rounded-xl ${
+                      isAdmin ? 'px-1.5 sm:px-2.5' : 'px-2 sm:px-2.5'
+                    } py-1 transition-colors ${
                       isActive ? 'bg-blue-500/12 dark:bg-blue-500/15' : ''
                     }`}
                   >

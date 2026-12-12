@@ -534,3 +534,96 @@ export interface StockSearchItem {
   is_etf: boolean
   exchange?: string | null
 }
+
+export interface LiveQuoteResponse {
+  symbol: string
+  name: string
+  market: 'TW' | 'US'
+  currency: 'TWD' | 'USD'
+  price: number
+  prev_close: number
+  usd_twd_rate: number
+  source: string
+  updated_at: string
+}
+
+export interface PaperOrderCreate {
+  side: 'BUY' | 'SELL'
+  symbol: string
+  name?: string | null
+  market?: 'TW' | 'US' | null
+  is_etf?: boolean | null
+  quantity: number
+  price?: number | null
+  fx_rate?: number | null
+  account_id?: number | null
+  note?: string | null
+}
+
+export interface PaperOrderRead {
+  id: string
+  executed_at: string
+  side: 'BUY' | 'SELL'
+  market: 'TW' | 'US'
+  symbol: string
+  name: string
+  is_etf: boolean
+  quantity: number
+  price: number
+  currency: 'TWD' | 'USD'
+  fx_rate: number
+  fee: number
+  tax: number
+  total_twd: number
+  realized_pnl_twd: number | null
+  note: string
+}
+
+export interface PaperHoldingRead {
+  market: 'TW' | 'US'
+  symbol: string
+  name: string
+  is_etf: boolean
+  currency: 'TWD' | 'USD'
+  quantity: number
+  avg_cost_orig: number
+  avg_cost_twd: number
+  total_cost_twd: number
+  current_price: number
+  prev_close: number
+  fx_rate: number
+  market_value_orig: number
+  market_value_twd: number
+  est_sell_fee_twd: number
+  est_sell_tax_twd: number
+  unrealized_pnl_twd: number
+  unrealized_return_pct: number
+  day_change_twd: number
+  day_change_pct: number
+  weight_pct: number
+}
+
+export interface PaperSummaryResponse {
+  initial_cash_twd: number
+  cash_twd: number
+  usd_twd_rate: number
+  quotes_updated_at: string
+  total_market_value_twd: number
+  total_est_sell_cost_twd: number
+  total_equity_twd: number
+  net_liquidation_twd: number
+  total_cost_twd: number
+  unrealized_pnl_twd: number
+  realized_pnl_twd: number
+  total_pnl_twd: number
+  total_return_pct: number
+  day_change_twd: number
+  day_change_pct: number
+  total_orders_count: number
+  closed_trades_count: number
+  win_trades_count: number
+  loss_trades_count: number
+  win_rate_pct: number | null
+  holdings: PaperHoldingRead[]
+  orders: PaperOrderRead[]
+}

@@ -49,6 +49,9 @@ const BenchmarkPage = lazyWithRetry(() =>
 const LeveragePage = lazyWithRetry(() =>
   import('./pages/LeveragePage').then((m) => ({ default: m.LeveragePage }))
 )
+const PnlSimulatorPage = lazyWithRetry(() =>
+  import('./pages/PnlSimulatorPage').then((m) => ({ default: m.PnlSimulatorPage }))
+)
 const SettingsPage = lazyWithRetry(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
@@ -97,6 +100,7 @@ const AppRoutes: React.FC = () => {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/holdings" element={<HoldingsPage />} />
           <Route path="/transactions" element={<TransactionsPage />} />
+          <Route path="/simulator" element={<PnlSimulatorPage />} />
           <Route path="/leverage" element={<LeveragePage />} />
           <Route path="/benchmark" element={<BenchmarkPage />} />
           <Route path="/settings" element={<SettingsPage />} />

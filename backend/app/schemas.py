@@ -760,3 +760,105 @@ class StockSearchItem(BaseModel):
     market: Literal["TW", "US", "USER"]
     is_etf: bool = False
     exchange: Optional[str] = None
+
+
+class LiveQuoteResponse(BaseModel):
+    symbol: str
+    name: str
+    market: Literal["TW", "US"]
+    currency: Literal["TWD", "USD"]
+    price: float
+    prev_close: float
+    usd_twd_rate: float
+    source: str
+    updated_at: datetime
+
+
+# ===== Paper Trading (模擬交易) Schemas =====
+class PaperOrderCreate(BaseModel):
+    side: Literal["BUY", "SELL"]
+    symbol: str = Field(..., min_length=1, max_length=32)
+    name: Optional[str] = Field(default=None, max_length=128)
+    market: Optional[Literal["TW", "US"]] = None
+    is_etf: Optional[bool] = None
+    quantity: float = Field(..., gt=0)
+    price: Optional[float] = Field(default=None, gt=0)
+    fx_rate: Optional[float] = Field(default=None, gt=0)
+    account_id: Optional[int] = None
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class PaperCashAdjustRequest(BaseModel):
+    amount_twd: float = Field(..., description="正數代表追加資金，負數代表提領資金")
+
+
+class PaperResetRequest(BaseModel):
+    initial_cash_twd: float = Field(default=1_000_000.0, ge=10_000.0, le=1_000_000_000.0)
+
+
+class PaperOrderRead(BaseModel):
+    id: str
+    executed_at: str
+    side: Literal["BUY", "SELL"]
+    market: Literal["TW", "US"]
+    symbol: str
+    name: str
+    is_etf: bool
+    quantity: float
+    price: float
+    currency: Literal["TWD", "USD"]
+    fx_rate: float
+    fee: float
+    tax: float
+    total_twd: float
+    realized_pnl_twd: Optional[float] = None
+    note: str = ""
+
+
+class PaperHoldingRead(BaseModel):
+    market: Literal["TW", "US"]
+    symbol: str
+    name: str
+    is_etf: bool
+    currency: Literal["TWD", "USD"]
+    quantity: float
+    avg_cost_orig: float
+    avg_cost_twd: float
+    total_cost_twd: float
+    current_price: float
+    prev_close: float
+    fx_rate: float
+    market_value_orig: float
+    market_value_twd: float
+    est_sell_fee_twd: float
+    est_sell_tax_twd: float
+    unrealized_pnl_twd: float
+    unrealized_return_pct: float
+    day_change_twd: float
+    day_change_pct: float
+    weight_pct: float
+
+
+class PaperSummaryResponse(BaseModel):
+    initial_cash_twd: float
+    cash_twd: float
+    usd_twd_rate: float
+    quotes_updated_at: datetime
+    total_market_value_twd: float
+    total_est_sell_cost_twd: float
+    total_equity_twd: float
+    net_liquidation_twd: float
+    total_cost_twd: float
+    unrealized_pnl_twd: float
+    realized_pnl_twd: float
+    total_pnl_twd: float
+    total_return_pct: float
+    day_change_twd: float
+    day_change_pct: float
+    total_orders_count: int
+    closed_trades_count: int
+    win_trades_count: int
+    loss_trades_count: int
+    win_rate_pct: Optional[float] = None
+    holdings: List[PaperHoldingRead]
+    orders: List[PaperOrderRead]

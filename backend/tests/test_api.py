@@ -1535,3 +1535,134 @@ def test_benchmark_endpoint_renders_full_timeline_with_or_without_prior_trades(c
     assert body_6m["cash_flow_events_count"] == 1
 
 
+def test_single_quote_endpoint(client: TestClient):
+    r_setup = client.post("/api/auth/setup", json={"username": "quote_user", "password": "securepassword"})
+    assert r_setup.status_code == 201, r_setup.text
+    headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
+
+    r_tw = client.get("/api/portfolio/quote?symbol=2330.TW", headers=headers)
+    assert r_tw.status_code == 200, r_tw.text
+    tw_body = r_tw.json()
+    assert tw_body["symbol"] == "2330"
+    assert tw_body["market"] == "TW"
+    assert tw_body["currency"] == "TWD"
+    assert tw_body["price"] == 1100.0
+    assert tw_body["prev_close"] == 1080.0
+    assert tw_body["name"] == "台積電"
+
+    r_us = client.get("/api/portfolio/quote?symbol=nvda", headers=headers)
+    assert r_us.status_code == 200, r_us.text
+    us_body = r_us.json()
+    assert us_body["symbol"] == "NVDA"
+    assert us_body["market"] == "US"
+    assert us_body["currency"] == "USD"
+    assert us_body["price"] == 140.0
+    assert us_body["usd_twd_rate"] == 32.0
+
+
+def test_paper_trading_full_lifecycle_and_isolation(client: TestClient):
+    r_setup = client.post("/api/auth/setup", json={"username": "paper_trader", "password": "securepassword"})
+    assert r_setup.status_code == 201, r_setup.text
+    headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
+    _create_broker(client, headers, name="模擬費率券商")
+
+    # 1. Default summary starts with NT$ 1,000,000 cash and 0 holdings
+    r0 = client.get("/api/paper/summary", headers=headers)
+    assert r0.status_code == 200, r0.text
+    s0 = r0.json()
+    assert s0["initial_cash_twd"] == 1_000_000.0
+    assert s0["cash_twd"] == 1_000_000.0
+    assert s0["holdings"] == []
+
+    # 2. Buy 500 shares of 2330 at custom limit price 1000 (live mock price is 1100)
+    r_buy_tw = client.post(
+        "/api/paper/orders",
+        json={"side": "BUY", "symbol": "2330.TW", "quantity": 500, "price": 1000, "note": "突破試單"},
+        headers=headers,
+    )
+    assert r_buy_tw.status_code == 201, r_buy_tw.text
+    s1 = r_buy_tw.json()
+    assert len(s1["holdings"]) == 1
+    h_2330 = s1["holdings"][0]
+    assert h_2330["symbol"] == "2330"
+    assert h_2330["quantity"] == 500.0
+    assert h_2330["current_price"] == 1100.0
+    assert h_2330["unrealized_pnl_twd"] > 45_000.0  # (1100-1000)*500 minus fees/tax
+    buy_tw_order_id = s1["orders"][0]["id"]
+
+    # Ensure real portfolio remains completely untouched
+    r_real = client.get("/api/portfolio/summary", headers=headers)
+    assert r_real.status_code == 200
+    assert r_real.json()["holdings"] == []
+
+    # 3. Buy 10 shares of NVDA at live market price (omitting price -> mock 140 USD @ 32 FX = 44,800 TWD)
+    r_buy_us = client.post(
+        "/api/paper/orders",
+        json={"side": "BUY", "symbol": "NVDA", "quantity": 10},
+        headers=headers,
+    )
+    assert r_buy_us.status_code == 201, r_buy_us.text
+    s2 = r_buy_us.json()
+    assert len(s2["holdings"]) == 2
+    assert any(h["symbol"] == "NVDA" and h["market"] == "US" and h["quantity"] == 10.0 for h in s2["holdings"])
+
+    # 4. Reject insufficient cash buy & reject oversell
+    r_too_big = client.post(
+        "/api/paper/orders",
+        json={"side": "BUY", "symbol": "2330", "quantity": 1000, "price": 1000},
+        headers=headers,
+    )
+    assert r_too_big.status_code == 400
+
+    r_oversell = client.post(
+        "/api/paper/orders",
+        json={"side": "SELL", "symbol": "2330", "quantity": 600, "price": 1100},
+        headers=headers,
+    )
+    assert r_oversell.status_code == 400
+
+    # 5. Sell 200 shares of 2330 at 1200 -> locks realized profit, win rate 100%
+    r_sell = client.post(
+        "/api/paper/orders",
+        json={"side": "SELL", "symbol": "2330", "quantity": 200, "price": 1200, "note": "停利"},
+        headers=headers,
+    )
+    assert r_sell.status_code == 201, r_sell.text
+    s3 = r_sell.json()
+    assert s3["realized_pnl_twd"] > 38_000.0
+    assert s3["closed_trades_count"] == 1
+    assert s3["win_trades_count"] == 1
+    assert s3["win_rate_pct"] == 100.0
+    sell_order_id = s3["orders"][0]["id"]
+
+    # 6. Deleting earlier 2330 BUY while SELL exists must fail; deleting SELL succeeds
+    r_del_buy = client.delete(f"/api/paper/orders/{buy_tw_order_id}", headers=headers)
+    assert r_del_buy.status_code == 400
+
+    r_del_sell = client.delete(f"/api/paper/orders/{sell_order_id}", headers=headers)
+    assert r_del_sell.status_code == 200, r_del_sell.text
+    assert r_del_sell.json()["realized_pnl_twd"] == 0.0
+
+    # 7. Deposit +200,000 then withdraw -100,000 -> total_pnl_twd stays unaffected by cash flows
+    pnl_before_cf = r_del_sell.json()["total_pnl_twd"]
+    r_dep = client.post("/api/paper/cash", json={"amount_twd": 200_000}, headers=headers)
+    assert r_dep.status_code == 200, r_dep.text
+    assert abs(r_dep.json()["total_pnl_twd"] - pnl_before_cf) < 0.05
+
+    r_wd = client.post("/api/paper/cash", json={"amount_twd": -100_000}, headers=headers)
+    assert r_wd.status_code == 200, r_wd.text
+    assert r_wd.json()["initial_cash_twd"] == 1_100_000.0
+    assert abs(r_wd.json()["total_pnl_twd"] - pnl_before_cf) < 0.05
+
+    # 8. Reset paper account to NT$ 3,000,000
+    r_reset = client.post("/api/paper/reset", json={"initial_cash_twd": 3_000_000}, headers=headers)
+    assert r_reset.status_code == 200, r_reset.text
+    sr = r_reset.json()
+    assert sr["initial_cash_twd"] == 3_000_000.0
+    assert sr["cash_twd"] == 3_000_000.0
+    assert sr["holdings"] == []
+    assert sr["orders"] == []
+
+
+
+

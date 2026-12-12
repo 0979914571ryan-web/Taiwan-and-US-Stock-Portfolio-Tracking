@@ -15,6 +15,9 @@ import type {
   HistoryResponse,
   ImportCommitResponse,
   ImportPreviewResponse,
+  LiveQuoteResponse,
+  PaperOrderCreate,
+  PaperSummaryResponse,
   PortfolioSummary,
   RealizedStatsResponse,
   RestoreBackupResponse,
@@ -375,6 +378,34 @@ export const api = {
     request<StockSearchItem[]>(
       `/api/portfolio/stocks/search?q=${encodeURIComponent(q)}&limit=${limit}${includeUsers ? '&include_users=true' : ''}`
     ),
+  getQuote: (symbol: string, market?: 'TW' | 'US') => {
+    const qs = new URLSearchParams({ symbol })
+    if (market) qs.set('market', market)
+    return request<LiveQuoteResponse>(`/api/portfolio/quote?${qs.toString()}`)
+  },
+
+  // Paper Trading (模擬交易)
+  getPaperSummary: (forceRefresh = false) =>
+    request<PaperSummaryResponse>(`/api/paper/summary?force_refresh=${forceRefresh}`),
+  placePaperOrder: (payload: PaperOrderCreate) =>
+    request<PaperSummaryResponse>('/api/paper/orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePaperOrder: (orderId: string) =>
+    request<PaperSummaryResponse>(`/api/paper/orders/${encodeURIComponent(orderId)}`, {
+      method: 'DELETE',
+    }),
+  adjustPaperCash: (amount_twd: number) =>
+    request<PaperSummaryResponse>('/api/paper/cash', {
+      method: 'POST',
+      body: JSON.stringify({ amount_twd }),
+    }),
+  resetPaperAccount: (initial_cash_twd: number) =>
+    request<PaperSummaryResponse>('/api/paper/reset', {
+      method: 'POST',
+      body: JSON.stringify({ initial_cash_twd }),
+    }),
 
   // Settings & Export
   getSettings: () => request<AppSettings>('/api/settings'),

@@ -13,7 +13,7 @@ from app.auth import hash_password
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine
 from app.models import Account, Dividend, Transaction, User
-from app.routers import accounts, admin as admin_router, auth, portfolio, settings as settings_router, transactions
+from app.routers import accounts, admin as admin_router, auth, paper as paper_router, portfolio, settings as settings_router, transactions
 from app.services.accounting import compute_accounting_state
 from app.services.dividend_sync import sync_dividends_from_market
 from app.services.market_data import get_market_data_provider
@@ -324,6 +324,7 @@ app.include_router(admin_router.router)
 app.include_router(accounts.router)
 app.include_router(transactions.router)
 app.include_router(portfolio.router)
+app.include_router(paper_router.router)
 app.include_router(settings_router.router)
 
 

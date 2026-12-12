@@ -17,6 +17,7 @@ from app.routers.settings import get_user_preferences
 from app.schemas import (
     BenchmarkResponse,
     HistoryResponse,
+    LiveQuoteResponse,
     PortfolioSummaryResponse,
     RealizedStatsResponse,
     StockSearchItem,
@@ -34,7 +35,12 @@ from app.services.history import (
     pad_history_to_full_window,
     resolve_range_start,
 )
-from app.services.market_data import MarketDataProvider, get_market_data_provider, is_tw_symbol
+from app.services.market_data import (
+    MarketDataProvider,
+    get_market_data_provider,
+    is_tw_symbol,
+    resolve_known_company_name,
+)
 from app.services.portfolio_builder import (
     build_portfolio_summary,
     build_realized_stats,
@@ -531,6 +537,44 @@ def search_stocks(
     if rem > 0:
         items.extend(StockSearchItem(**item) for item in provider.search_stocks(cleaned, limit=rem))
     return items
+
+
+@router.get("/quote", response_model=LiveQuoteResponse)
+def get_single_quote(
+    symbol: str = Query(..., min_length=1, max_length=32),
+    market: Optional[Literal["TW", "US"]] = Query(default=None),
+    provider: MarketDataProvider = Depends(get_market_data_provider),
+    _: User = Depends(get_current_user),
+):
+    sym = normalize_symbol(symbol)
+    if sym.endswith(".TW"):
+        sym = sym[:-3]
+        mkt = "TW"
+    elif sym.endswith(".TWO"):
+        sym = sym[:-4]
+        mkt = "TW"
+    else:
+        mkt = market or ("TW" if is_tw_symbol(sym) else "US")
+
+    quotes, usd_twd, updated_at = provider.get_quotes([(sym, mkt)], force_refresh=False)
+    q = quotes.get(sym)
+    if q is None or q.price <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"查無 {sym} 的即時報價，請確認代號或手動輸入價格",
+        )
+    name = (q.company_name or "").strip() or resolve_known_company_name(sym) or sym
+    return LiveQuoteResponse(
+        symbol=sym,
+        name=name,
+        market="TW" if mkt == "TW" else "US",
+        currency="TWD" if mkt == "TW" else "USD",
+        price=round(q.price, 4),
+        prev_close=round(q.prev_close if q.prev_close > 0 else q.price, 4),
+        usd_twd_rate=round(usd_twd, 4),
+        source=q.source,
+        updated_at=q.updated_at or updated_at,
+    )
 
 
 @router.get("/benchmark/presets")
