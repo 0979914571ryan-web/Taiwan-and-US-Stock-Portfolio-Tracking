@@ -384,7 +384,7 @@ export const api = {
     return request<LiveQuoteResponse>(`/api/portfolio/quote?${qs.toString()}`)
   },
 
-  // Paper Trading (模擬交易)
+  // Paper Trading (模擬交易：基於目前持倉的模擬影響)
   getPaperSummary: (forceRefresh = false) =>
     request<PaperSummaryResponse>(`/api/paper/summary?force_refresh=${forceRefresh}`),
   placePaperOrder: (payload: PaperOrderCreate) =>
@@ -396,15 +396,9 @@ export const api = {
     request<PaperSummaryResponse>(`/api/paper/orders/${encodeURIComponent(orderId)}`, {
       method: 'DELETE',
     }),
-  adjustPaperCash: (amount_twd: number) =>
-    request<PaperSummaryResponse>('/api/paper/cash', {
-      method: 'POST',
-      body: JSON.stringify({ amount_twd }),
-    }),
-  resetPaperAccount: (initial_cash_twd: number) =>
+  resetPaperAccount: () =>
     request<PaperSummaryResponse>('/api/paper/reset', {
       method: 'POST',
-      body: JSON.stringify({ initial_cash_twd }),
     }),
 
   // Settings & Export

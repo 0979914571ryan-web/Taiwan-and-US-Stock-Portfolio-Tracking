@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CandlestickChart,
   CheckCircle2,
-  Coins,
   Loader2,
   Plus,
   RefreshCw,
@@ -14,13 +14,12 @@ import {
   Trash2,
   TrendingDown,
   TrendingUp,
-  Wallet,
 } from 'lucide-react'
 import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
+  Legend,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -35,6 +34,7 @@ import type {
   Account,
   HoldingItem,
   PaperHoldingRead,
+  PaperHoldingStatus,
   PaperOrderCreate,
   StockSearchItem,
 } from '../types/api'
@@ -58,14 +58,6 @@ interface PaperTradingPanelProps {
   onInspectHoldingInCalc: (holding: PaperHoldingRead) => void
 }
 
-const RESET_CASH_PRESETS = [
-  { label: '50 萬', value: 500_000 },
-  { label: '100 萬', value: 1_000_000 },
-  { label: '300 萬', value: 3_000_000 },
-  { label: '500 萬', value: 5_000_000 },
-  { label: '1,000 萬', value: 10_000_000 },
-]
-
 const QUICK_POPULAR_STOCKS: Array<{
   symbol: string
   name: string
@@ -79,6 +71,29 @@ const QUICK_POPULAR_STOCKS: Array<{
   { symbol: 'AAPL', name: 'Apple', market: 'US', is_etf: false },
 ]
 
+const STATUS_BADGE: Record<PaperHoldingStatus, { label: string; cls: string }> = {
+  NEW: {
+    label: '新增',
+    cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  },
+  ADDED: {
+    label: '加碼',
+    cls: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30',
+  },
+  REDUCED: {
+    label: '減碼',
+    cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  },
+  CLOSED: {
+    label: '模擬清倉',
+    cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
+  },
+  UNCHANGED: {
+    label: '未變動',
+    cls: 'bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300/60 dark:border-slate-700',
+  },
+}
+
 function parsePositive(raw: string, fallback = 0): number {
   const n = Number(raw)
   return Number.isFinite(n) && n >= 0 ? n : fallback
@@ -88,6 +103,11 @@ function formatPriceStr(val: number, market: 'TW' | 'US'): string {
   if (!Number.isFinite(val) || val <= 0) return ''
   const decimals = market === 'US' ? 2 : val >= 100 ? 1 : 2
   return String(Number(val.toFixed(decimals)))
+}
+
+function formatSignedDeltaPct(val: number, suffix = '%'): string {
+  if (!Number.isFinite(val) || Math.abs(val) < 0.005) return `0.00${suffix}`
+  return `${val > 0 ? '+' : ''}${val.toFixed(2)}${suffix}`
 }
 
 export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
@@ -100,7 +120,7 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
   const { status } = useAuth()
   const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
   const { theme } = useTheme()
-  const { pnlText, pnlBadge, upColorHex, downColorHex, refetchIntervalMs } = usePreferences()
+  const { pnlText, pnlBadge, upColorHex, refetchIntervalMs } = usePreferences()
 
   const {
     data: paper,
@@ -116,17 +136,22 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
 
   // Order Form State
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY')
-  const [symbol, setSymbol] = useState<string>('2330')
-  const [stockName, setStockName] = useState<string>('台積電')
+  const [symbol, setSymbol] = useState<string>('')
+  const [stockName, setStockName] = useState<string>('')
   const [market, setMarket] = useState<'TW' | 'US'>('TW')
   const [isEtf, setIsEtf] = useState<boolean>(false)
   const [quantityStr, setQuantityStr] = useState<string>('1000')
   const [priceStr, setPriceStr] = useState<string>('')
   const [liveQuotedPrice, setLiveQuotedPrice] = useState<number | null>(null)
-  const [livePrevClose, setLivePrevClose] = useState<number | null>(null)
   const [fxStr, setFxStr] = useState<string>('')
   const [selectedAccountId, setSelectedAccountId] = useState<string>('default')
   const [note, setNote] = useState<string>('')
+
+  // View State
+  const [holdingsFilter, setHoldingsFilter] = useState<'all' | 'changed'>('all')
+  const [chartMetric, setChartMetric] = useState<'weight' | 'pnl'>('weight')
+  const [confirmReset, setConfirmReset] = useState<boolean>(false)
+  const [showAllOrders, setShowAllOrders] = useState<boolean>(false)
 
   // Search Dropdown State
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -135,13 +160,7 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
   const [searchLoading, setSearchLoading] = useState<boolean>(false)
   const [quoteLoading, setQuoteLoading] = useState<boolean>(false)
   const searchRef = useRef<HTMLDivElement | null>(null)
-
-  // Cash Management / Reset Drawer
-  const [showCapitalPanel, setShowCapitalPanel] = useState<boolean>(false)
-  const [cashAdjustStr, setCashAdjustStr] = useState<string>('500000')
-  const [resetCashStr, setResetCashStr] = useState<string>('1000000')
-  const [confirmReset, setConfirmReset] = useState<boolean>(false)
-  const [showAllOrders, setShowAllOrders] = useState<boolean>(false)
+  const formRef = useRef<HTMLDivElement | null>(null)
 
   // Feedback banner
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -199,13 +218,11 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
       setMarket(q.market)
       setIsEtf(inferIsTwEtf(q.symbol, q.market))
       setLiveQuotedPrice(q.price)
-      setLivePrevClose(q.prev_close)
       setPriceStr(formatPriceStr(q.price, q.market))
       if (q.usd_twd_rate > 0) setFxStr(q.usd_twd_rate.toFixed(2))
       setFeedback(null)
     } catch (err) {
       setLiveQuotedPrice(null)
-      setLivePrevClose(null)
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : '查無即時市價，請手動輸入價格',
@@ -215,15 +232,40 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
     }
   }
 
-  // Initial auto-quote for default ticker once mounted if price is empty
-  const initQuotedRef = useRef(false)
+  // Initialize selected ticker from user's largest holding once paper summary loads
+  const initSelectedRef = useRef(false)
   useEffect(() => {
-    if (!initQuotedRef.current && !priceStr && symbol) {
-      initQuotedRef.current = true
-      void fetchLiveQuote(symbol, market)
+    if (initSelectedRef.current || !paper) return
+    initSelectedRef.current = true
+    const firstHolding =
+      paper.holdings.find((h) => h.quantity > 0) ?? paper.holdings[0] ?? null
+    if (firstHolding) {
+      setSymbol(firstHolding.symbol)
+      setStockName(firstHolding.name)
+      setMarket(firstHolding.market)
+      setIsEtf(firstHolding.is_etf)
+      setLiveQuotedPrice(firstHolding.current_price)
+      setPriceStr(formatPriceStr(firstHolding.current_price, firstHolding.market))
+      setQuantityStr(firstHolding.market === 'US' ? '10' : '1000')
+    } else if (realHoldings.length > 0) {
+      const rh = realHoldings[0]
+      setSymbol(rh.symbol)
+      setStockName(rh.name)
+      setMarket(rh.market)
+      setIsEtf(inferIsTwEtf(rh.symbol, rh.market))
+      setLiveQuotedPrice(rh.current_price)
+      setPriceStr(formatPriceStr(rh.current_price, rh.market))
+      setQuantityStr(rh.market === 'US' ? '10' : '1000')
+    } else {
+      setSymbol('2330')
+      setStockName('台積電')
+      setMarket('TW')
+      setIsEtf(false)
+      setQuantityStr('1000')
+      void fetchLiveQuote('2330', 'TW')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [paper])
 
   const accountsById = useMemo(() => {
     const m = new Map<number, Account>()
@@ -239,8 +281,9 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
     return defaultAccount ?? accounts[0] ?? null
   }, [selectedAccountId, accountsById, defaultAccount, accounts])
 
-  const activePaperHolding = useMemo<PaperHoldingRead | null>(() => {
+  const activeHolding = useMemo<PaperHoldingRead | null>(() => {
     const clean = symbol.trim().toUpperCase().replace(/\.TWO?$/, '')
+    if (!clean) return null
     return (
       paper?.holdings.find((h) => h.symbol.toUpperCase() === clean && h.market === market) ?? null
     )
@@ -251,7 +294,7 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
     mutationFn: () => api.getPaperSummary(true),
     onSuccess: (data) => {
       queryClient.setQueryData(['paper-summary'], data)
-      setFeedback({ type: 'success', text: '已刷新模擬持倉即時報價' })
+      setFeedback({ type: 'success', text: '已刷新持倉與模擬即時報價' })
     },
     onError: (err) => {
       setFeedback({
@@ -270,21 +313,21 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
       setFeedback({
         type: 'success',
         text: latest
-          ? `模擬${vars.side === 'BUY' ? '買進' : '賣出'}成交：${latest.symbol} ${formatNumber(
+          ? `已加入模擬${vars.side === 'BUY' ? '買進' : '賣出'}：${latest.symbol} ${formatNumber(
               latest.quantity,
               latest.market === 'US' ? 4 : 0
             )} 股 @ ${formatMoney(latest.price, latest.currency, 2, true)}${
               latest.realized_pnl_twd !== null
-                ? `（已實現 ${formatSignedMoney(latest.realized_pnl_twd, 'TWD', 0)}）`
+                ? `（預估已實現 ${formatSignedMoney(latest.realized_pnl_twd, 'TWD', 0)}）`
                 : ''
             }`
-          : '模擬下單已完成',
+          : '已加入模擬交易',
       })
     },
     onError: (err) => {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : '模擬下單失敗',
+        text: err instanceof Error ? err.message : '加入模擬交易失敗',
       })
     },
   })
@@ -293,84 +336,89 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
     mutationFn: (orderId: string) => api.deletePaperOrder(orderId),
     onSuccess: (data) => {
       queryClient.setQueryData(['paper-summary'], data)
-      setFeedback({ type: 'success', text: '已撤銷該筆模擬成交紀錄' })
+      setFeedback({ type: 'success', text: '已移除該筆模擬交易，持倉影響已重新計算' })
     },
     onError: (err) => {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : '撤銷失敗',
-      })
-    },
-  })
-
-  const cashAdjustMutation = useMutation({
-    mutationFn: (amountTwd: number) => api.adjustPaperCash(amountTwd),
-    onSuccess: (data, amountTwd) => {
-      queryClient.setQueryData(['paper-summary'], data)
-      setFeedback({
-        type: 'success',
-        text:
-          amountTwd >= 0
-            ? `已追加模擬資金 ${formatMoney(amountTwd, 'TWD', 0)}`
-            : `已提領模擬資金 ${formatMoney(Math.abs(amountTwd), 'TWD', 0)}`,
-      })
-    },
-    onError: (err) => {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : '調整資金失敗',
+        text: err instanceof Error ? err.message : '移除失敗',
       })
     },
   })
 
   const resetMutation = useMutation({
-    mutationFn: (initialCash: number) => api.resetPaperAccount(initialCash),
+    mutationFn: () => api.resetPaperAccount(),
     onSuccess: (data) => {
       queryClient.setQueryData(['paper-summary'], data)
       setConfirmReset(false)
-      setShowCapitalPanel(false)
+      setHoldingsFilter('all')
       setFeedback({
         type: 'success',
-        text: `已重置模擬帳戶，初始資金 ${formatMoney(data.initial_cash_twd, 'TWD', 0)}`,
+        text: '已清空所有模擬交易，還原為目前實際持倉基準',
       })
     },
     onError: (err) => {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : '重置失敗',
+        text: err instanceof Error ? err.message : '清空失敗',
       })
     },
   })
 
-  // Order Preview Calculation (mirrors backend rules)
+  // Live Pre-Trade Impact Preview (before clicking submit)
   const orderPreview = useMemo(() => {
     const qty = parsePositive(quantityStr, 0)
     const px = parsePositive(priceStr, 0)
     const fx = market === 'US' ? parsePositive(fxStr, liveFx) || liveFx : 1
     const cfg = buildFeeConfigFromAccount(activeAccount, market, isEtf, false)
-    const { fee, tax } = calculateTradeFeeAndTax(side, qty, px, cfg)
-    const notionalOrig = qty * px
-    const netOrig = side === 'BUY' ? notionalOrig + fee : Math.max(0, notionalOrig - fee - tax)
+    const { fee, tax } =
+      qty > 0 && px > 0 ? calculateTradeFeeAndTax(side, qty, px, cfg) : { fee: 0, tax: 0 }
+    const grossOrig = qty * px
+    const netOrig = side === 'BUY' ? grossOrig + fee : Math.max(0, grossOrig - fee - tax)
     const totalTwd = netOrig * fx
-    const currentCash = paper?.cash_twd ?? 0
-    const afterCashTwd = side === 'BUY' ? currentCash - totalTwd : currentCash + totalTwd
-    const heldQty = activePaperHolding?.quantity ?? 0
+    const feeTwd = fee * fx
+    const taxTwd = tax * fx
 
-    let validationError: string | null = null
-    if (!symbol.trim()) {
-      validationError = '請輸入股票代號'
-    } else if (qty <= 0) {
-      validationError = '請輸入大於 0 的股數'
-    } else if (px <= 0) {
-      validationError = '請輸入成交價或點擊「抓即時價」'
-    } else if (side === 'BUY' && paper && totalTwd > currentCash + 0.01) {
-      validationError = `可用現金不足（短缺 ${formatMoney(totalTwd - currentCash, 'TWD', 0)}）`
-    } else if (side === 'SELL' && qty > heldQty + 1e-6) {
-      validationError =
-        heldQty > 0
-          ? `模擬持倉僅有 ${formatNumber(heldQty, market === 'US' ? 4 : 0)} 股，無法超賣`
-          : `目前模擬帳戶未持有 ${symbol.trim().toUpperCase()}`
+    const curQty = activeHolding?.quantity ?? 0
+    const curAvgOrig = activeHolding?.avg_cost_orig ?? 0
+    const curCostTwd = activeHolding?.total_cost_twd ?? 0
+    const curMvTwd = activeHolding?.market_value_twd ?? 0
+    const curPrice = activeHolding?.current_price || liveQuotedPrice || px
+    const portfolioMvTwd = paper?.simulated.total_market_value_twd ?? 0
+    const curWeightPct = activeHolding?.weight_pct ?? 0
+
+    const sellExceedsHolding = side === 'SELL' && qty > curQty + 1e-6
+
+    let afterQty = curQty
+    let afterAvgOrig = curAvgOrig
+    let afterWeightPct = curWeightPct
+    let estOrderRealizedTwd: number | null = null
+
+    if (qty > 0 && px > 0 && !sellExceedsHolding) {
+      if (side === 'BUY') {
+        afterQty = curQty + qty
+        afterAvgOrig = afterQty > 0 ? (curQty * curAvgOrig + qty * px) / afterQty : px
+        const addMvTwd = qty * curPrice * fx
+        const afterPortfolioMv = portfolioMvTwd + addMvTwd
+        afterWeightPct = afterPortfolioMv > 0 ? ((curMvTwd + addMvTwd) / afterPortfolioMv) * 100 : 0
+      } else {
+        afterQty = Math.max(0, curQty - qty)
+        afterAvgOrig = afterQty > 0 ? curAvgOrig : 0
+        const removeMvTwd = qty * curPrice * fx
+        const afterPortfolioMv = Math.max(0, portfolioMvTwd - removeMvTwd)
+        afterWeightPct =
+          afterPortfolioMv > 0 && afterQty > 0
+            ? (Math.max(0, curMvTwd - removeMvTwd) / afterPortfolioMv) * 100
+            : 0
+        if (curQty > 0) {
+          const avgCostTwdPerShare = curCostTwd / curQty
+          estOrderRealizedTwd = totalTwd - avgCostTwdPerShare * qty
+        }
+      }
     }
+
+    const avgChangePct =
+      curAvgOrig > 0 && afterQty > 0 ? ((afterAvgOrig - curAvgOrig) / curAvgOrig) * 100 : 0
 
     return {
       qty,
@@ -378,95 +426,90 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
       fx,
       fee,
       tax,
-      notionalOrig,
-      netOrig,
+      feeTwd,
+      taxTwd,
       totalTwd,
-      afterCashTwd,
-      heldQty,
-      validationError,
+      curQty,
+      curAvgOrig,
+      curWeightPct,
+      afterQty,
+      afterAvgOrig,
+      avgChangePct,
+      afterWeightPct,
+      estOrderRealizedTwd,
+      sellExceedsHolding,
+      canSubmit:
+        !isViewer &&
+        symbol.trim().length > 0 &&
+        qty > 0 &&
+        px > 0 &&
+        !sellExceedsHolding &&
+        !orderMutation.isPending,
     }
   }, [
     quantityStr,
     priceStr,
-    market,
     fxStr,
     liveFx,
+    market,
     activeAccount,
     isEtf,
     side,
-    paper,
-    activePaperHolding,
+    activeHolding,
+    liveQuotedPrice,
+    paper?.simulated.total_market_value_twd,
+    isViewer,
     symbol,
+    orderMutation.isPending,
   ])
 
-  const handleSetMaxBuyQty = () => {
-    const cash = paper?.cash_twd ?? 0
-    const px = parsePositive(priceStr, 0)
-    const fx = market === 'US' ? parsePositive(fxStr, liveFx) || liveFx : 1
-    if (cash <= 0 || px <= 0 || fx <= 0) return
-
-    const cfg = buildFeeConfigFromAccount(activeAccount, market, isEtf, false)
-    // Approximate upper bound then step down if fee causes slight overflow
-    const approxFeeRate =
-      market === 'TW' ? cfg.twFeeRate * cfg.twFeeDiscount : cfg.usFeeFree ? 0 : cfg.usFeeRate
-    const rawQty = cash / (px * fx * (1 + approxFeeRate))
-    if (market === 'TW') {
-      let q = Math.floor(rawQty)
-      while (q > 0) {
-        const { fee } = calculateTradeFeeAndTax('BUY', q, px, cfg)
-        if (q * px + fee <= cash + 1e-4) break
-        q -= 1
-      }
-      setQuantityStr(String(Math.max(0, q)))
-    } else {
-      let q = Math.floor(rawQty * 100) / 100
-      for (let i = 0; i < 20 && q > 0; i += 1) {
-        const { fee } = calculateTradeFeeAndTax('BUY', q, px, cfg)
-        if ((q * px + fee) * fx <= cash + 1e-2) break
-        q = Math.max(0, Number((q - Math.max(0.01, q * 0.01)).toFixed(2)))
-      }
-      setQuantityStr(String(Math.max(0, q)))
-    }
-  }
-
-  const handlePickSearchItem = (item: StockSearchItem) => {
-    if (item.market === 'USER') return
-    setSearchOpen(false)
-    setSearchQuery('')
-    setSymbol(item.symbol)
-    setStockName(item.name)
-    setMarket(item.market)
-    setIsEtf(item.is_etf || inferIsTwEtf(item.symbol, item.market))
-    if (item.market === 'US' && parsePositive(quantityStr) >= 100) {
-      setQuantityStr('10')
-    } else if (item.market === 'TW' && parsePositive(quantityStr) < 100) {
-      setQuantityStr('1000')
-    }
-    void fetchLiveQuote(item.symbol, item.market)
-  }
-
-  const prefillFromPaperHolding = (h: PaperHoldingRead, nextSide: 'BUY' | 'SELL') => {
-    setSide(nextSide)
+  const selectHoldingForOrder = (h: PaperHoldingRead, targetSide?: 'BUY' | 'SELL') => {
     setSymbol(h.symbol)
     setStockName(h.name)
     setMarket(h.market)
     setIsEtf(h.is_etf)
     setLiveQuotedPrice(h.current_price)
-    setLivePrevClose(h.prev_close)
     setPriceStr(formatPriceStr(h.current_price, h.market))
-    if (h.market === 'US') setFxStr(h.fx_rate.toFixed(2))
-    if (nextSide === 'SELL') {
-      setQuantityStr(String(Number(h.quantity.toFixed(h.market === 'US' ? 4 : 0))))
-    } else {
-      setQuantityStr(h.market === 'TW' ? '1000' : '5')
+    if (h.market === 'US' && h.fx_rate > 0) setFxStr(h.fx_rate.toFixed(2))
+    if (targetSide) setSide(targetSide)
+    if (targetSide === 'SELL') {
+      const half = h.market === 'TW' ? Math.max(1, Math.floor(h.quantity / 2)) : Number((h.quantity / 2).toFixed(4))
+      setQuantityStr(String(h.quantity > 0 ? half : 0))
+    } else if (targetSide === 'BUY') {
+      setQuantityStr(h.market === 'US' ? '10' : '1000')
     }
+    setSearchOpen(false)
+    setSearchQuery('')
     setFeedback(null)
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+
+  const selectStockSearchItem = (item: {
+    symbol: string
+    name: string
+    market: 'TW' | 'US'
+    is_etf: boolean
+  }) => {
+    setSymbol(item.symbol)
+    setStockName(item.name)
+    setMarket(item.market)
+    setIsEtf(item.is_etf)
+    setQuantityStr(item.market === 'US' ? '10' : '1000')
+    setSearchOpen(false)
+    setSearchQuery('')
+    void fetchLiveQuote(item.symbol, item.market)
+  }
+
+  const applyPriceOffset = (pctOffset: number) => {
+    const base = liveQuotedPrice ?? activeHolding?.current_price ?? parsePositive(priceStr, 0)
+    if (base <= 0) return
+    setPriceStr(formatPriceStr(base * (1 + pctOffset / 100), market))
   }
 
   const handleSubmitOrder = (e: React.FormEvent) => {
     e.preventDefault()
-    if (isViewer || orderPreview.validationError) return
-    const payload: PaperOrderCreate = {
+    if (!orderPreview.canSubmit) return
+    orderMutation.mutate({
       side,
       symbol: symbol.trim().toUpperCase(),
       name: stockName.trim() || undefined,
@@ -475,356 +518,419 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
       quantity: orderPreview.qty,
       price: orderPreview.px,
       fx_rate: market === 'US' ? orderPreview.fx : 1,
-      account_id: selectedAccountId !== 'default' ? Number(selectedAccountId) : undefined,
+      account_id: activeAccount?.id ?? undefined,
       note: note.trim() || undefined,
-    }
-    orderMutation.mutate(payload)
+    })
   }
 
-  const holdingsChartData = useMemo(() => {
-    if (!paper?.holdings?.length) return []
-    return paper.holdings.slice(0, 10).map((h) => ({
-      symbol: h.symbol,
-      name: h.name,
-      pnlTwd: h.unrealized_pnl_twd,
-      retPct: h.unrealized_return_pct,
+  const visibleHoldings = useMemo(() => {
+    const list = paper?.holdings ?? []
+    if (holdingsFilter === 'changed') {
+      return list.filter((h) => h.status !== 'UNCHANGED')
+    }
+    return list
+  }, [paper?.holdings, holdingsFilter])
+
+  const comparisonChartData = useMemo(() => {
+    const list = paper?.holdings ?? []
+    return list.slice(0, 10).map((h) => ({
+      name: h.symbol,
+      fullName: `${h.symbol} ${h.name}`,
+      status: h.status,
+      beforeWeight: Number(h.baseline_weight_pct.toFixed(2)),
+      afterWeight: Number(h.weight_pct.toFixed(2)),
+      beforePnl: Math.round(h.baseline_unrealized_pnl_twd),
+      afterPnl: Math.round(h.unrealized_pnl_twd),
     }))
   }, [paper?.holdings])
 
-  const visibleOrders = useMemo(() => {
-    const all = paper?.orders ?? []
-    return showAllOrders ? all : all.slice(0, 10)
+  const displayedOrders = useMemo(() => {
+    const list = paper?.orders ?? []
+    return showAllOrders ? list : list.slice(0, 10)
   }, [paper?.orders, showAllOrders])
 
-  const currency = market === 'US' ? 'USD' : 'TWD'
-  const gridColor = theme === 'dark' ? '#1E293B' : '#E2E8F0'
-  const axisColor = theme === 'dark' ? '#94A3B8' : '#64748B'
-  const zeroLineColor = theme === 'dark' ? '#475569' : '#94A3B8'
+  const axisColor = theme === 'dark' ? '#94a3b8' : '#64748b'
+  const gridColor = theme === 'dark' ? '#1e293b' : '#e2e8f0'
+  const tooltipStyle = {
+    backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
+    borderColor: theme === 'dark' ? '#334155' : '#e2e8f0',
+    borderRadius: '0.75rem',
+    fontSize: '12px',
+  }
 
-  if (isLoading) {
+  if (isLoading && !paper) {
     return (
-      <div className="space-y-4 animate-pulse">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-24 rounded-2xl bg-slate-200 dark:bg-slate-800" />
-          ))}
-        </div>
-        <div className="h-80 rounded-2xl bg-slate-200 dark:bg-slate-800" />
+      <div className="card p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        載入目前持倉與模擬交易分析中...
       </div>
     )
   }
 
   if (error || !paper) {
     return (
-      <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-500">
-        載入模擬交易帳戶失敗：{error instanceof Error ? error.message : '未知錯誤'}
+      <div className="card p-6 text-sm text-red-500 flex items-center gap-2">
+        <AlertCircle className="w-4 h-4 shrink-0" />
+        {error instanceof Error ? error.message : '無法載入模擬交易資料'}
       </div>
     )
   }
 
-  const cashRatioPct =
-    paper.total_equity_twd > 0 ? (paper.cash_twd / paper.total_equity_twd) * 100 : 100
-  const investedRatioPct = Math.max(0, 100 - cashRatioPct)
+  const hasSimulatedOrders = paper.total_orders_count > 0
+  const cashFlowIsOutflow = paper.net_cash_flow_twd < -1
+  const cashFlowIsInflow = paper.net_cash_flow_twd > 1
 
   return (
-    <div className="space-y-4 lg:space-y-5">
-      {/* Sandbox Banner & Quick Controls */}
-      <div className="card p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2.5 py-1 text-xs font-bold text-indigo-600 dark:text-indigo-300 shrink-0">
-              <CandlestickChart className="h-3.5 w-3.5" />
-              模擬交易沙盒
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              獨立虛擬資金帳戶（不影響真實帳本），使用即時報價與您的券商費率結算
-            </span>
+    <div className="space-y-4">
+      {/* Top Sandbox Status & Action Banner */}
+      <div className="card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-blue-500/[0.06] via-transparent to-emerald-500/[0.05]">
+        <div className="flex items-start gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 mt-0.5">
+            <CandlestickChart className="w-5 h-5" />
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => refreshMutation.mutate()}
-              disabled={refreshMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshMutation.isPending ? 'animate-spin' : ''}`}
-              />
-              刷新模擬報價
-            </button>
-            {!isViewer && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCapitalPanel((v) => !v)
-                  setConfirmReset(false)
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                  showCapitalPanel
-                    ? 'border-blue-500 bg-blue-600 text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Coins className="h-3.5 w-3.5" />
-                資金 / 重置
-              </button>
-            )}
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                持倉模擬交易沙盒
+              </span>
+              <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                以目前實際持倉為基準 · 不影響真實帳本
+              </span>
+              {hasSimulatedOrders && (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  已套用 {paper.total_orders_count} 筆模擬（影響 {paper.changed_holdings_count} 檔）
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              在現有 {paper.baseline.holdings_count} 檔實際持倉上模擬加碼、減碼、清倉或新增標的，即時對比均價、權重、現金流與損益變化。
+              {paper.quotes_updated_at && (
+                <span className="ml-1.5 text-[11px] text-slate-400">
+                  報價更新：{formatDateTime(paper.quotes_updated_at)}
+                </span>
+              )}
+            </p>
           </div>
         </div>
 
-        {/* Expandable Capital Management & Reset Panel */}
-        {showCapitalPanel && !isViewer && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-800">
-            {/* Deposit / Withdraw */}
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 p-3 space-y-2.5">
-              <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                追加 / 提領模擬資金（不影響損益計算）
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[100_000, 500_000, 1_000_000, -100_000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    disabled={cashAdjustMutation.isPending}
-                    onClick={() => cashAdjustMutation.mutate(amt)}
-                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold tabular-nums hover:border-blue-500 transition"
-                  >
-                    {amt > 0 ? `+${amt / 10000}萬` : `${amt / 10000}萬`}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  step="10000"
-                  value={cashAdjustStr}
-                  onChange={(e) => setCashAdjustStr(e.target.value)}
-                  placeholder="正數入金、負數出金 (TWD)"
-                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold tabular-nums"
-                />
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => refreshMutation.mutate()}
+            disabled={refreshMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 transition disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshMutation.isPending ? 'animate-spin' : ''}`} />
+            刷新報價
+          </button>
+
+          {!isViewer && hasSimulatedOrders && (
+            confirmReset ? (
+              <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={cashAdjustMutation.isPending}
-                  onClick={() => {
-                    const val = Number(cashAdjustStr)
-                    if (Number.isFinite(val) && val !== 0) cashAdjustMutation.mutate(val)
-                  }}
-                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  onClick={() => resetMutation.mutate()}
+                  disabled={resetMutation.isPending}
+                  className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 transition disabled:opacity-50"
                 >
-                  調整資金
+                  {resetMutation.isPending && <Loader2 className="w-3 h-3 animate-spin" />}
+                  確定清空
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  取消
                 </button>
               </div>
-            </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                清空模擬 ({paper.total_orders_count})
+              </button>
+            )
+          )}
+        </div>
+      </div>
 
-            {/* Reset Account */}
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2.5">
-              <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                重置模擬帳戶（清空所有模擬持倉與紀錄）
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {RESET_CASH_PRESETS.map((p) => (
-                  <button
-                    key={p.value}
-                    type="button"
-                    onClick={() => setResetCashStr(String(p.value))}
-                    className={`rounded-lg border px-2 py-1 text-xs font-semibold tabular-nums transition ${
-                      Number(resetCashStr) === p.value
-                        ? 'border-amber-500 bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min="10000"
-                  step="100000"
-                  value={resetCashStr}
-                  onChange={(e) => setResetCashStr(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold tabular-nums"
-                />
-                {!confirmReset ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    重置帳戶
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={resetMutation.isPending}
-                    onClick={() => {
-                      const val = parsePositive(resetCashStr, 1_000_000)
-                      resetMutation.mutate(Math.max(10_000, val))
-                    }}
-                    className="rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white"
-                  >
-                    {resetMutation.isPending ? '重置中...' : '確認清空重置'}
-                  </button>
-                )}
-              </div>
-            </div>
+      {/* Warnings if real holdings drifted */}
+      {paper.warnings.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            {paper.warnings.map((w, idx) => (
+              <div key={idx}>{w}</div>
+            ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Toast Feedback */}
-        {feedback && (
+      {/* Feedback Banner */}
+      {feedback && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2 ${
+            feedback.type === 'success'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            {feedback.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] opacity-70 hover:opacity-100"
+          >
+            關閉
+          </button>
+        </div>
+      )}
+
+      {/* Plain-Language Impact Verdict (when simulated orders exist) */}
+      {hasSimulatedOrders && (
+        <div className="card p-3.5 sm:p-4 border-l-4 border-l-blue-500 bg-blue-500/[0.03] dark:bg-blue-500/[0.06]">
+          <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
+            <strong className="text-slate-900 dark:text-slate-100">模擬結果白話結論：</strong>
+            套用這 <strong>{paper.total_orders_count} 筆</strong>模擬交易後，您的總市值將
+            {paper.delta_market_value_twd >= 0 ? '增加 ' : '減少 '}
+            <strong className="tabular-nums text-blue-600 dark:text-blue-400">
+              {formatMoney(Math.abs(paper.delta_market_value_twd), 'TWD', 0)}
+            </strong>
+            ，
+            {cashFlowIsOutflow ? (
+              <>
+                需額外準備資金{' '}
+                <strong className="tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatMoney(Math.abs(paper.net_cash_flow_twd), 'TWD', 0)}
+                </strong>
+              </>
+            ) : cashFlowIsInflow ? (
+              <>
+                可淨收回現金{' '}
+                <strong className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {formatMoney(paper.net_cash_flow_twd, 'TWD', 0)}
+                </strong>
+              </>
+            ) : (
+              <>資金進出大致打平</>
+            )}
+            ，整體未實現報酬率從{' '}
+            <strong className="tabular-nums">{formatPct(paper.baseline.unrealized_return_pct)}</strong> 變為{' '}
+            <strong className={`tabular-nums ${pnlText(paper.simulated.unrealized_return_pct)}`}>
+              {formatPct(paper.simulated.unrealized_return_pct)}
+            </strong>
+            {paper.closed_trades_count > 0 && (
+              <>
+                ，並先落袋模擬已實現損益{' '}
+                <strong className={`tabular-nums ${pnlText(paper.simulated_realized_pnl_twd)}`}>
+                  {formatSignedMoney(paper.simulated_realized_pnl_twd, 'TWD', 0)}
+                </strong>
+              </>
+            )}
+            。
+          </p>
+        </div>
+      )}
+
+      {/* 4 Portfolio Before vs After Impact KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Card 1: Total Market Value Before -> After */}
+        <div className="kpi-card">
+          <div className="kpi-label">模擬後總市值</div>
+          <div className="kpi-value tabular-nums">
+            {formatMoney(paper.simulated.total_market_value_twd, 'TWD', 0)}
+          </div>
+          <div className="kpi-sub flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <span>目前 {formatMoney(paper.baseline.total_market_value_twd, 'TWD', 0)}</span>
+            {hasSimulatedOrders && (
+              <span
+                className={`font-semibold tabular-nums ${
+                  paper.delta_market_value_twd >= 0
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                ({formatSignedMoney(paper.delta_market_value_twd, 'TWD', 0)} /{' '}
+                {formatSignedDeltaPct(paper.delta_market_value_pct)})
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Card 2: Net Cash Flow Impact */}
+        <div className="kpi-card">
+          <div className="kpi-label">
+            {cashFlowIsOutflow
+              ? '模擬需額外投入資金'
+              : cashFlowIsInflow
+                ? '模擬淨收回現金'
+                : '模擬資金淨變動'}
+          </div>
           <div
-            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium ${
-              feedback.type === 'success'
-                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25'
-                : 'bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/25'
+            className={`kpi-value tabular-nums ${
+              cashFlowIsOutflow
+                ? 'text-blue-600 dark:text-blue-400'
+                : cashFlowIsInflow
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : ''
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              {feedback.type === 'success' ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-              ) : (
-                <AlertCircle className="h-4 w-4 shrink-0" />
-              )}
-              <span className="truncate">{feedback.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFeedback(null)}
-              className="text-[11px] opacity-70 hover:opacity-100 shrink-0"
-            >
-              關閉
-            </button>
+            {cashFlowIsOutflow
+              ? formatMoney(Math.abs(paper.net_cash_flow_twd), 'TWD', 0)
+              : cashFlowIsInflow
+                ? `+${formatMoney(paper.net_cash_flow_twd, 'TWD', 0)}`
+                : formatMoney(0, 'TWD', 0)}
           </div>
-        )}
-      </div>
-
-      {/* 4 Hero KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>模擬總資產 (TWD)</span>
-            <Wallet className="h-4 w-4 text-blue-500" />
-          </div>
-          <div className="kpi-value">{formatMoney(paper.total_equity_twd, 'TWD', 0)}</div>
-          <div className="kpi-sub">
-            持股 {investedRatioPct.toFixed(0)}% · 現金 {cashRatioPct.toFixed(0)}%
-          </div>
-          <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-blue-600 rounded-full transition-all"
-              style={{ width: `${Math.min(100, investedRatioPct)}%` }}
-            />
+          <div className="kpi-sub tabular-nums">
+            買進 {formatMoney(paper.total_buy_amount_twd, 'TWD', 0)} · 賣出{' '}
+            {formatMoney(paper.total_sell_proceeds_twd, 'TWD', 0)}
           </div>
         </div>
 
+        {/* Card 3: Unrealized P&L & Return Before -> After */}
         <div className="kpi-card">
-          <div className="kpi-label">
-            <span>模擬總損益（含費稅）</span>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${pnlBadge(paper.total_return_pct)}`}>
-              {formatPct(paper.total_return_pct)}
+          <div className="kpi-label">模擬後未實現損益</div>
+          <div
+            className={`kpi-value tabular-nums flex items-baseline gap-1.5 flex-wrap ${pnlText(
+              paper.simulated.unrealized_pnl_twd
+            )}`}
+          >
+            <span>{formatSignedMoney(paper.simulated.unrealized_pnl_twd, 'TWD', 0)}</span>
+            <span className="text-xs font-semibold">
+              ({formatPct(paper.simulated.unrealized_return_pct)})
             </span>
           </div>
-          <div className={`kpi-value ${pnlText(paper.total_pnl_twd)}`}>
-            {formatSignedMoney(paper.total_pnl_twd, 'TWD', 0)}
-          </div>
-          <div className="kpi-sub">
-            投入本金 {formatMoney(paper.initial_cash_twd, 'TWD', 0)}
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>未實現 / 已實現損益</span>
-            {paper.win_rate_pct !== null && (
-              <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
-                勝率 {paper.win_rate_pct.toFixed(0)}%
-              </span>
-            )}
-          </div>
-          <div className={`kpi-value ${pnlText(paper.unrealized_pnl_twd)}`}>
-            {formatSignedMoney(paper.unrealized_pnl_twd, 'TWD', 0)}
-          </div>
-          <div className="kpi-sub">
-            已實現{' '}
-            <span className={`font-semibold ${pnlText(paper.realized_pnl_twd)}`}>
-              {formatSignedMoney(paper.realized_pnl_twd, 'TWD', 0)}
+          <div className="kpi-sub tabular-nums flex flex-wrap items-center gap-x-1.5">
+            <span>
+              目前 {formatSignedMoney(paper.baseline.unrealized_pnl_twd, 'TWD', 0)} (
+              {formatPct(paper.baseline.unrealized_return_pct)})
             </span>
-            {paper.closed_trades_count > 0 && (
-              <span>
-                {' '}
-                · {paper.win_trades_count}勝{paper.loss_trades_count}負
+            {hasSimulatedOrders && (
+              <span className={`font-semibold ${pnlText(paper.delta_unrealized_return_pct)}`}>
+                Δ {formatSignedDeltaPct(paper.delta_unrealized_return_pct, 'pp')}
               </span>
             )}
           </div>
         </div>
 
+        {/* Card 4: Simulated Realized P&L & Market Mix */}
         <div className="kpi-card">
-          <div className="kpi-label">
-            <span>可用虛擬現金 (TWD)</span>
-            {paper.day_change_twd >= 0 ? (
-              <TrendingUp className="h-4 w-4 text-slate-400" />
-            ) : (
-              <TrendingDown className="h-4 w-4 text-slate-400" />
-            )}
+          <div className="kpi-label">模擬賣出已實現損益</div>
+          <div
+            className={`kpi-value tabular-nums ${
+              paper.closed_trades_count > 0 ? pnlText(paper.simulated_realized_pnl_twd) : ''
+            }`}
+          >
+            {paper.closed_trades_count > 0
+              ? formatSignedMoney(paper.simulated_realized_pnl_twd, 'TWD', 0)
+              : '—'}
           </div>
-          <div className="kpi-value">{formatMoney(paper.cash_twd, 'TWD', 0)}</div>
-          <div className="kpi-sub">
-            今日{' '}
-            <span className={`font-semibold ${pnlText(paper.day_change_twd)}`}>
-              {formatSignedMoney(paper.day_change_twd, 'TWD', 0)} ({formatPct(paper.day_change_pct)})
-            </span>
+          <div className="kpi-sub tabular-nums">
+            台/美股比：{paper.baseline.tw_weight_pct.toFixed(0)}/{paper.baseline.us_weight_pct.toFixed(0)}%
+            {hasSimulatedOrders && (
+              <>
+                {' '}→{' '}
+                <strong className="text-slate-700 dark:text-slate-200">
+                  {paper.simulated.tw_weight_pct.toFixed(0)}/{paper.simulated.us_weight_pct.toFixed(0)}%
+                </strong>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 lg:gap-5 items-start">
-        {/* Left: Order Ticket */}
-        <form onSubmit={handleSubmitOrder} className="xl:col-span-5 card p-4 sm:p-5 space-y-4">
+      {/* Main 2-Column Workspace: Left Order Ticket | Right Impact Table & Chart */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* Left Column: Add Simulated Trade Ticket */}
+        <div ref={formRef} className="xl:col-span-4 card p-4 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="section-title">模擬下單委託</h2>
-            <span className="text-[11px] text-slate-400 tabular-nums">
-              USD/TWD {liveFx.toFixed(2)}
-            </span>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              新增模擬交易
+            </h3>
+            <span className="text-[11px] text-slate-400">可疊加多筆觀察綜合影響</span>
           </div>
 
           {/* Buy / Sell Segmented Toggle */}
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1">
             <button
               type="button"
               onClick={() => setSide('BUY')}
-              className={`rounded-lg py-2 text-xs sm:text-sm font-bold transition ${
+              className={`rounded-lg py-2 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                 side === 'BUY'
                   ? 'bg-red-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700/50'
               }`}
             >
-              買進 (BUY)
+              <TrendingUp className="w-3.5 h-3.5" />
+              模擬買進 (加碼/新倉)
             </button>
             <button
               type="button"
               onClick={() => setSide('SELL')}
-              className={`rounded-lg py-2 text-xs sm:text-sm font-bold transition ${
+              className={`rounded-lg py-2 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                 side === 'SELL'
                   ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700/50'
               }`}
             >
-              賣出 (SELL)
+              <TrendingDown className="w-3.5 h-3.5" />
+              模擬賣出 (減碼/清倉)
             </button>
           </div>
 
-          {/* Stock Search Box */}
-          <div className="relative" ref={searchRef}>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              搜尋台美股代號 / 名稱
+          {/* Quick-Pick Strip from Current / Simulated Holdings */}
+          {paper.holdings.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                點選現有持倉快速帶入：
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-0.5">
+                {paper.holdings
+                  .filter((h) => (side === 'SELL' ? h.quantity > 0 : true))
+                  .slice(0, 12)
+                  .map((h) => {
+                    const isSelected =
+                      h.symbol.toUpperCase() === symbol.trim().toUpperCase() && h.market === market
+                    return (
+                      <button
+                        key={`${h.market}-${h.symbol}`}
+                        type="button"
+                        onClick={() => selectHoldingForOrder(h)}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                          isSelected
+                            ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:border-blue-400/60'
+                        }`}
+                      >
+                        {h.symbol} {h.name.slice(0, 4)}
+                        <span className="ml-1 opacity-70 tabular-nums">
+                          ({formatNumber(h.quantity, h.market === 'US' ? 2 : 0)})
+                        </span>
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* Search Any New Stock */}
+          <div ref={searchRef} className="relative">
+            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+              搜尋標的（可模擬買進尚未持有的新股票）
             </label>
             <div className="relative">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
@@ -833,638 +939,742 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
                   setSearchQuery(e.target.value)
                   setSearchOpen(true)
                 }}
-                placeholder="輸入 2330、0050、NVDA、TSLA、台積電..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-9 py-2 text-xs sm:text-sm"
+                placeholder="輸入代號或名稱（如 2330、0050、NVDA）"
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 pl-8 pr-8 py-2 text-xs focus:border-blue-500 focus:outline-none"
               />
-              {(searchLoading || quoteLoading) && (
-                <Loader2 className="h-4 w-4 text-blue-500 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+              {searchLoading && (
+                <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
               )}
             </div>
-
-            {searchOpen && searchQuery.trim() && (
-              <div className="absolute left-0 right-0 mt-1 z-30 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                {searchResults.length === 0 ? (
-                  <div className="px-3 py-2.5 text-xs text-slate-400">
-                    {searchLoading ? '搜尋中...' : '查無相符標的，可直接在下方輸入代號'}
-                  </div>
-                ) : (
+            {searchOpen && (searchResults.length > 0 || !searchQuery.trim()) && (
+              <div className="absolute z-30 mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl max-h-56 overflow-y-auto py-1">
+                {searchQuery.trim() ? (
                   searchResults.map((item) => (
                     <button
                       key={`${item.market}-${item.symbol}`}
                       type="button"
-                      onClick={() => handlePickSearchItem(item)}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-800"
+                      onClick={() =>
+                        selectStockSearchItem({
+                          symbol: item.symbol,
+                          name: item.name,
+                          market: item.market === 'US' ? 'US' : 'TW',
+                          is_etf: Boolean(item.is_etf),
+                        })
+                      }
+                      className="w-full px-3 py-2 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-bold">{item.symbol}</span>
-                        <span className="text-slate-500 truncate">{item.name}</span>
-                      </div>
-                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 shrink-0">
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">
+                        {item.symbol}{' '}
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          {item.name}
+                        </span>
+                      </span>
+                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                         {item.market}
                       </span>
                     </button>
                   ))
+                ) : (
+                  <div className="px-3 py-1.5">
+                    <div className="text-[10px] font-medium text-slate-400 mb-1">熱門標的</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {QUICK_POPULAR_STOCKS.map((p) => (
+                        <button
+                          key={p.symbol}
+                          type="button"
+                          onClick={() => selectStockSearchItem(p)}
+                          className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          {p.symbol} {p.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Quick Pick Pills (Paper Holdings in SELL mode, Popular / Real Holdings in BUY mode) */}
-          <div className="flex flex-wrap gap-1.5">
-            {side === 'SELL' ? (
-              paper.holdings.length > 0 ? (
-                paper.holdings.map((h) => (
-                  <button
-                    key={`${h.market}-${h.symbol}`}
-                    type="button"
-                    onClick={() => prefillFromPaperHolding(h, 'SELL')}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                      symbol === h.symbol && market === h.market
-                        ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-emerald-500'
-                    }`}
-                  >
-                    {h.symbol} ({formatNumber(h.quantity, h.market === 'US' ? 2 : 0)}股)
-                  </button>
-                ))
-              ) : (
-                <span className="text-[11px] text-slate-400">目前尚無模擬持倉可賣出</span>
-              )
-            ) : (
-              <>
-                {QUICK_POPULAR_STOCKS.map((s) => (
-                  <button
-                    key={s.symbol}
-                    type="button"
-                    onClick={() => {
-                      setSymbol(s.symbol)
-                      setStockName(s.name)
-                      setMarket(s.market)
-                      setIsEtf(s.is_etf)
-                      setQuantityStr(s.market === 'TW' ? '1000' : '10')
-                      void fetchLiveQuote(s.symbol, s.market)
-                    }}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                      symbol === s.symbol
-                        ? 'border-blue-500 bg-blue-500/15 text-blue-700 dark:text-blue-300'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-500'
-                    }`}
-                  >
-                    {s.symbol} {s.name}
-                  </button>
-                ))}
-                {realHoldings
-                  .filter(
-                    (rh) => !QUICK_POPULAR_STOCKS.some((q) => q.symbol === rh.symbol.toUpperCase())
-                  )
-                  .slice(0, 3)
-                  .map((rh) => (
-                    <button
-                      key={`real-${rh.account_id}-${rh.symbol}`}
-                      type="button"
-                      onClick={() => {
-                        setSymbol(rh.symbol)
-                        setStockName(rh.name)
-                        setMarket(rh.market)
-                        setIsEtf(inferIsTwEtf(rh.symbol, rh.market))
-                        setLiveQuotedPrice(rh.current_price)
-                        setLivePrevClose(rh.prev_close)
-                        setPriceStr(formatPriceStr(rh.current_price, rh.market))
-                        setQuantityStr(rh.market === 'TW' ? '1000' : '10')
-                      }}
-                      className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20"
-                    >
-                      {rh.symbol}
-                    </button>
-                  ))}
-              </>
-            )}
-          </div>
-
-          {/* Selected Symbol + Market + Live Quote Action */}
-          <div className="grid grid-cols-12 gap-2.5 items-end">
-            <div className="col-span-5">
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                標的代號
-              </label>
-              <input
-                type="text"
-                value={symbol}
-                onChange={(e) => {
-                  const val = e.target.value.toUpperCase()
-                  setSymbol(val)
-                  setStockName('')
-                  const inferredMkt = /^\d{4,6}[A-Z]?$/.test(val.trim()) ? 'TW' : 'US'
-                  if (val.trim()) {
-                    setMarket(inferredMkt)
-                    setIsEtf(inferIsTwEtf(val, inferredMkt))
-                  }
-                }}
-                placeholder="2330 / NVDA"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm font-bold uppercase"
-              />
-            </div>
-
-            <div className="col-span-4">
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                市場
-              </label>
-              <div className="seg w-full grid grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMarket('TW')
-                    setIsEtf(inferIsTwEtf(symbol, 'TW'))
-                  }}
-                  className={`seg-btn text-center ${market === 'TW' ? 'seg-btn-active' : ''}`}
-                >
-                  台股
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMarket('US')
-                    setIsEtf(false)
-                  }}
-                  className={`seg-btn text-center ${market === 'US' ? 'seg-btn-active' : ''}`}
-                >
-                  美股
-                </button>
-              </div>
-            </div>
-
-            <div className="col-span-3">
-              <button
-                type="button"
-                disabled={quoteLoading || !symbol.trim()}
-                onClick={() => void fetchLiveQuote(symbol, market)}
-                className="w-full rounded-xl border border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20 px-2 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 disabled:opacity-50 transition"
-              >
-                {quoteLoading ? '查詢中' : '抓即時價'}
-              </button>
-            </div>
-          </div>
-
-          {/* Active Ticker Live Info Bar */}
-          {(stockName || liveQuotedPrice !== null) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 px-3 py-2 text-xs tabular-nums">
-              <div className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                {symbol} {stockName && stockName !== symbol ? stockName : ''}
-                {market === 'TW' && (
-                  <label className="ml-2.5 inline-flex items-center gap-1 text-[11px] font-normal text-slate-500 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isEtf}
-                      onChange={(e) => setIsEtf(e.target.checked)}
-                      className="rounded border-slate-300"
-                    />
-                    ETF (0.1%稅)
-                  </label>
-                )}
-              </div>
-              {liveQuotedPrice !== null && (
+          <form onSubmit={handleSubmitOrder} className="space-y-3">
+            {/* Selected Ticker Header */}
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-slate-400">市價</span>
-                  <span className="font-bold">
-                    {formatMoney(liveQuotedPrice, currency, 2, true)}
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {symbol || '請選擇標的'}
                   </span>
-                  {livePrevClose && livePrevClose > 0 && (
-                    <span
-                      className={`font-semibold ${pnlText(
-                        ((liveQuotedPrice - livePrevClose) / livePrevClose) * 100
-                      )}`}
-                    >
-                      ({formatPct(((liveQuotedPrice - livePrevClose) / livePrevClose) * 100)})
+                  <span className="rounded bg-slate-200/80 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                    {market === 'US' ? '美股' : isEtf ? '台股 ETF' : '台股'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {stockName || '—'}
+                  {activeHolding && (
+                    <span className="ml-1.5 text-blue-600 dark:text-blue-400 font-medium tabular-nums">
+                      · 現持 {formatNumber(activeHolding.quantity, market === 'US' ? 4 : 0)} 股（均{' '}
+                      {formatMoney(activeHolding.avg_cost_orig, activeHolding.currency, 2, true)}）
                     </span>
                   )}
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Price & Quantity */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  委託成交價 ({currency})
-                </label>
-                {liveQuotedPrice !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setPriceStr(formatPriceStr(liveQuotedPrice, market))}
-                    className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    套用市價
-                  </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchLiveQuote(symbol, market)}
+                disabled={!symbol.trim() || quoteLoading}
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                {quoteLoading ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
                 )}
-              </div>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={priceStr}
-                onChange={(e) => setPriceStr(e.target.value)}
-                placeholder="輸入價格或抓即時價"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm font-bold tabular-nums"
-              />
+                套用現價
+              </button>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  委託股數
+            {/* Price & Quantity Inputs */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  模擬成交價 ({market === 'US' ? 'USD' : 'TWD'})
                 </label>
-                {side === 'SELL' ? (
-                  <span className="text-[11px] text-slate-400 tabular-nums">
-                    可賣 {formatNumber(orderPreview.heldQty, market === 'US' ? 4 : 0)}
-                  </span>
-                ) : market === 'TW' ? (
-                  <span className="text-[11px] text-slate-400 tabular-nums">
-                    {formatNumber(orderPreview.qty / 1000, 3)} 張
-                  </span>
-                ) : null}
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={priceStr}
+                  onChange={(e) => setPriceStr(e.target.value)}
+                  placeholder="輸入價格"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-sm font-semibold tabular-nums focus:border-blue-500 focus:outline-none"
+                />
               </div>
-              <input
-                type="number"
-                min="0"
-                step={market === 'US' ? '0.01' : '1'}
-                value={quantityStr}
-                onChange={(e) => setQuantityStr(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-sm font-bold tabular-nums"
-              />
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  模擬股數
+                </label>
+                <input
+                  type="number"
+                  step={market === 'US' ? 'any' : '1'}
+                  min="0"
+                  value={quantityStr}
+                  onChange={(e) => setQuantityStr(e.target.value)}
+                  placeholder="股數"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-sm font-semibold tabular-nums focus:border-blue-500 focus:outline-none"
+                />
+              </div>
             </div>
-          </div>
 
-          {/* Quick Quantity Shortcuts */}
-          <div className="flex flex-wrap gap-1.5">
-            {side === 'BUY' ? (
-              <>
-                {(market === 'TW'
+            {/* Quick Price Offset Pills */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] text-slate-400 mr-1">價格快捷：</span>
+              {[-5, -3, 0, 3, 5].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => applyPriceOffset(pct)}
+                  className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {pct === 0 ? '現價' : `${pct > 0 ? '+' : ''}${pct}%`}
+                </button>
+              ))}
+            </div>
+
+            {/* Quick Quantity Pills */}
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[10px] text-slate-400 mr-1">股數快捷：</span>
+              {side === 'BUY' ? (
+                (market === 'US'
                   ? [
-                      { label: '100股', q: 100 },
-                      { label: '1張', q: 1000 },
-                      { label: '2張', q: 2000 },
-                      { label: '5張', q: 5000 },
-                    ]
-                  : [
                       { label: '1股', q: 1 },
                       { label: '5股', q: 5 },
                       { label: '10股', q: 10 },
                       { label: '50股', q: 50 },
+                      { label: '100股', q: 100 },
                     ]
-                ).map((p) => (
+                  : [
+                      { label: '100股', q: 100 },
+                      { label: '500股', q: 500 },
+                      { label: '1張', q: 1000 },
+                      { label: '2張', q: 2000 },
+                      { label: '5張', q: 5000 },
+                    ]
+                ).map((preset) => (
                   <button
-                    key={p.q}
+                    key={preset.label}
                     type="button"
-                    onClick={() => setQuantityStr(String(p.q))}
-                    className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-blue-500/15 hover:text-blue-600 dark:hover:text-blue-400"
+                    onClick={() => setQuantityStr(String(preset.q))}
+                    className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    {p.label}
+                    {preset.label}
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={handleSetMaxBuyQty}
-                  className="rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-500/20"
-                >
-                  最大可買
-                </button>
-              </>
-            ) : (
-              [
-                { label: '25%', r: 0.25 },
-                { label: '50%', r: 0.5 },
-                { label: '75%', r: 0.75 },
-                { label: '全部賣出', r: 1 },
-              ].map((opt) => (
-                <button
-                  key={opt.label}
-                  type="button"
-                  disabled={orderPreview.heldQty <= 0}
-                  onClick={() => {
-                    const q =
-                      market === 'TW'
-                        ? opt.r === 1
-                          ? orderPreview.heldQty
-                          : Math.floor(orderPreview.heldQty * opt.r)
-                        : Number((orderPreview.heldQty * opt.r).toFixed(4))
-                    setQuantityStr(String(q))
-                  }}
-                  className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-emerald-500/15 hover:text-emerald-600 disabled:opacity-40"
-                >
-                  {opt.label}
-                </button>
-              ))
-            )}
-          </div>
+                ))
+              ) : (
+                [
+                  { label: '25%', ratio: 0.25 },
+                  { label: '50%', ratio: 0.5 },
+                  { label: '75%', ratio: 0.75 },
+                  { label: '全部清倉', ratio: 1 },
+                ].map((preset) => {
+                  const avail = activeHolding?.quantity ?? 0
+                  const targetQty =
+                    preset.ratio === 1
+                      ? avail
+                      : market === 'TW'
+                        ? Math.max(1, Math.floor(avail * preset.ratio))
+                        : Number((avail * preset.ratio).toFixed(4))
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={avail <= 0}
+                      onClick={() => setQuantityStr(String(targetQty))}
+                      className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      {preset.label}
+                    </button>
+                  )
+                })
+              )}
+            </div>
 
-          {/* US FX + Account Fee Profile + Note */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {market === 'US' && (
+            {/* US FX Rate + Account Fee Selector */}
+            <div className={`grid gap-2.5 ${market === 'US' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {market === 'US' && (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    美元匯率 (USD/TWD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={fxStr}
+                    onChange={(e) => setFxStr(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              )}
               <div>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  成交匯率 (USD/TWD)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.05"
-                  value={fxStr}
-                  onChange={(e) => setFxStr(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold tabular-nums"
-                />
-              </div>
-            )}
-
-            {accounts.length > 0 && (
-              <div className={market === 'TW' ? 'sm:col-span-2' : ''}>
-                <label className="block text-[11px] text-slate-500 mb-1">
-                  套用券商費率規則
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  手續費率設定（沿用帳戶）
                 </label>
                 <select
                   value={selectedAccountId}
                   onChange={(e) => setSelectedAccountId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
                 >
                   <option value="default">
-                    預設券商（{activeAccount?.name || '系統預設'}）
+                    預設帳戶（{defaultAccount?.name ?? accounts[0]?.name ?? '系統預設'}）
                   </option>
                   {accounts.map((a) => (
                     <option key={a.id} value={String(a.id)}>
-                      {a.name}
+                      {a.name} ({a.currency})
                     </option>
                   ))}
                 </select>
               </div>
-            )}
-          </div>
-
-          <div>
-            <input
-              type="text"
-              maxLength={200}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="交易備註（選填，如：突破前高試單、停利減碼）"
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs"
-            />
-          </div>
-
-          {/* Pre-trade Cost Summary */}
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-3 space-y-1.5 text-xs tabular-nums">
-            <div className="flex justify-between">
-              <span className="text-slate-500">預估成交金額</span>
-              <span className="font-semibold">
-                {formatMoney(orderPreview.notionalOrig, currency, market === 'US' ? 2 : 0)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">
-                預估手續費{side === 'SELL' && market === 'TW' ? ' + 證交稅' : ''}
-              </span>
-              <span className="font-medium">
-                {formatMoney(orderPreview.fee, currency, market === 'US' ? 2 : 0)}
-                {side === 'SELL' && market === 'TW'
-                  ? ` + ${formatMoney(orderPreview.tax, 'TWD', 0)}`
-                  : ''}
-              </span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200/80 dark:border-slate-800 pt-1.5 font-bold text-slate-900 dark:text-white">
-              <span>{side === 'BUY' ? '預估扣款總額 (TWD)' : '預估淨入帳 (TWD)'}</span>
-              <span>{formatMoney(orderPreview.totalTwd, 'TWD', 0)}</span>
-            </div>
-            <div className="flex justify-between text-[11px] text-slate-500">
-              <span>成交後預估可用現金</span>
-              <span
-                className={
-                  orderPreview.afterCashTwd < 0 ? 'font-bold text-red-500' : 'font-medium'
-                }
-              >
-                {formatMoney(orderPreview.afterCashTwd, 'TWD', 0)}
-              </span>
-            </div>
-          </div>
-
-          {orderPreview.validationError && (
-            <div className="flex items-center gap-1.5 text-xs text-red-500 font-medium">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>{orderPreview.validationError}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={isViewer || Boolean(orderPreview.validationError) || orderMutation.isPending}
-            className={`w-full rounded-xl py-2.5 text-sm font-bold text-white shadow-sm transition disabled:opacity-50 ${
-              side === 'BUY'
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-emerald-600 hover:bg-emerald-700'
-            }`}
-          >
-            {isViewer
-              ? '檢視者唯讀模式（無法模擬下單）'
-              : orderMutation.isPending
-                ? '送出模擬委託中...'
-                : side === 'BUY'
-                  ? `執行模擬買進 ${symbol || ''}`
-                  : `執行模擬賣出 ${symbol || ''}`}
-          </button>
-        </form>
-
-        {/* Right: Paper Holdings + P&L Chart + Order History */}
-        <div className="xl:col-span-7 space-y-4">
-          {/* Paper Holdings Card */}
-          <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold">
-                模擬持倉明細（{paper.holdings.length} 檔）
-              </h3>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                報價時間 {formatDateTime(paper.quotes_updated_at)}
-              </span>
             </div>
 
-            {paper.holdings.length === 0 ? (
-              <div className="p-8 text-center space-y-1.5">
-                <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-                  目前尚無模擬持倉
+            {/* Optional Note */}
+            <div>
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={120}
+                placeholder="備註（選填，例如：回測季線加碼、高檔減碼一半）"
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+
+            {/* Instant Pre-Trade Impact Preview Box */}
+            <div className="rounded-xl border border-blue-500/20 bg-blue-500/[0.04] dark:bg-blue-500/[0.07] p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between font-semibold text-slate-700 dark:text-slate-200">
+                <span>此筆模擬預估影響</span>
+                <span className="tabular-nums text-[11px] text-slate-500">
+                  手續費 {formatMoney(orderPreview.feeTwd, 'TWD', 0)}
+                  {side === 'SELL' && market === 'TW'
+                    ? ` · 稅 ${formatMoney(orderPreview.taxTwd, 'TWD', 0)}`
+                    : ''}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between tabular-nums">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {side === 'BUY' ? '此筆需投入資金' : '此筆可收回現金'}
+                </span>
+                <span className="font-bold text-slate-900 dark:text-slate-100">
+                  {formatMoney(orderPreview.totalTwd, 'TWD', 0)}
+                </span>
+              </div>
+
+              {!orderPreview.sellExceedsHolding && orderPreview.qty > 0 && orderPreview.px > 0 && (
+                <>
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400">該檔股數變化</span>
+                    <span className="font-medium flex items-center gap-1">
+                      {formatNumber(orderPreview.curQty, market === 'US' ? 4 : 0)}
+                      <ArrowRight className="w-3 h-3 text-slate-400" />
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {formatNumber(orderPreview.afterQty, market === 'US' ? 4 : 0)}
+                      </strong>
+                    </span>
+                  </div>
+
+                  {orderPreview.afterQty > 0 && (
+                    <div className="flex items-center justify-between tabular-nums">
+                      <span className="text-slate-500 dark:text-slate-400">預估均價變化</span>
+                      <span className="font-medium flex items-center gap-1">
+                        {orderPreview.curAvgOrig > 0
+                          ? formatMoney(
+                              orderPreview.curAvgOrig,
+                              market === 'US' ? 'USD' : 'TWD',
+                              2,
+                              true
+                            )
+                          : '新倉'}
+                        <ArrowRight className="w-3 h-3 text-slate-400" />
+                        <strong className="text-slate-900 dark:text-slate-100">
+                          {formatMoney(
+                            orderPreview.afterAvgOrig,
+                            market === 'US' ? 'USD' : 'TWD',
+                            2,
+                            true
+                          )}
+                        </strong>
+                        {orderPreview.curAvgOrig > 0 && Math.abs(orderPreview.avgChangePct) >= 0.01 && (
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              orderPreview.avgChangePct < 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            ({formatSignedDeltaPct(orderPreview.avgChangePct)})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400">投組權重變化</span>
+                    <span className="font-medium flex items-center gap-1">
+                      {orderPreview.curWeightPct.toFixed(1)}%
+                      <ArrowRight className="w-3 h-3 text-slate-400" />
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {orderPreview.afterWeightPct.toFixed(1)}%
+                      </strong>
+                    </span>
+                  </div>
+
+                  {orderPreview.estOrderRealizedTwd !== null && (
+                    <div className="flex items-center justify-between tabular-nums pt-1 border-t border-blue-500/15">
+                      <span className="text-slate-500 dark:text-slate-400">預估實現損益</span>
+                      <span className={`font-bold ${pnlText(orderPreview.estOrderRealizedTwd)}`}>
+                        {formatSignedMoney(orderPreview.estOrderRealizedTwd, 'TWD', 0)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {orderPreview.sellExceedsHolding && (
+                <div className="text-[11px] font-semibold text-red-600 dark:text-red-400 flex items-center gap-1 pt-1">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  超過可賣股數（目前僅持有 {formatNumber(orderPreview.curQty, market === 'US' ? 4 : 0)}{' '}
+                  股）
                 </div>
-                <p className="text-xs text-slate-400">
-                  在左側搜尋台美股並送出模擬買進委託，即可開始追蹤即時模擬損益！
+              )}
+            </div>
+
+            {/* Submit Button */}
+            <button
+              type="submit"
+              disabled={!orderPreview.canSubmit}
+              className={`w-full rounded-xl py-2.5 text-sm font-bold text-white transition flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${
+                side === 'BUY'
+                  ? 'bg-red-600 hover:bg-red-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              {orderMutation.isPending ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              {isViewer
+                ? '唯讀模式無法新增模擬交易'
+                : side === 'BUY'
+                  ? '加入模擬買進'
+                  : '加入模擬賣出'}
+            </button>
+          </form>
+        </div>
+
+        {/* Right Column: Holdings Before vs After Impact Table + Chart */}
+        <div className="xl:col-span-8 space-y-4">
+          {/* Holdings Impact Table Card */}
+          <div className="card overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  持倉變化對比（目前 → 模擬後）
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  有變動的標的自動置頂，點擊「加碼 / 減碼」可快速繼續模擬
                 </p>
+              </div>
+              <div className="seg">
+                <button
+                  type="button"
+                  onClick={() => setHoldingsFilter('all')}
+                  className={`seg-btn ${holdingsFilter === 'all' ? 'seg-btn-active' : ''}`}
+                >
+                  全部 ({paper.holdings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHoldingsFilter('changed')}
+                  className={`seg-btn ${holdingsFilter === 'changed' ? 'seg-btn-active' : ''}`}
+                >
+                  僅看有變動 ({paper.changed_holdings_count})
+                </button>
+              </div>
+            </div>
+
+            {visibleHoldings.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                {holdingsFilter === 'changed'
+                  ? '尚未加入任何模擬交易。請從左側新增一筆買進或賣出來檢視對目前持倉的影響。'
+                  : '目前尚無持倉，請從左側搜尋標的加入模擬買進。'}
               </div>
             ) : (
               <>
                 {/* Desktop Table */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-xs sm:text-sm">
+                  <table className="w-full text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800/70 text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                       <tr>
-                        <th className="px-3.5 py-2.5 text-left font-medium">標的</th>
-                        <th className="px-3 py-2.5 text-right font-medium">股數</th>
-                        <th className="px-3 py-2.5 text-right font-medium">均價 / 現價</th>
-                        <th className="px-3 py-2.5 text-right font-medium">市值 (TWD)</th>
-                        <th className="px-3 py-2.5 text-right font-medium">未實現淨損益</th>
+                        <th className="px-3.5 py-2.5 text-left font-medium">標的 / 狀態</th>
+                        <th className="px-3 py-2.5 text-right font-medium">股數變化</th>
+                        <th className="px-3 py-2.5 text-right font-medium">均價變化</th>
+                        <th className="px-3 py-2.5 text-right font-medium">權重變化</th>
+                        <th className="px-3 py-2.5 text-right font-medium">損益影響 (TWD)</th>
                         <th className="px-3.5 py-2.5 text-right font-medium">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
-                      {paper.holdings.map((h) => (
-                        <tr
-                          key={`${h.market}-${h.symbol}`}
-                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition"
-                        >
-                          <td className="px-3.5 py-3">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold">{h.symbol}</span>
-                              <span className="text-xs text-slate-500 truncate max-w-[90px]">
-                                {h.name !== h.symbol ? h.name : ''}
-                              </span>
-                            </div>
-                            <span
-                              className={`inline-flex mt-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                h.market === 'US'
-                                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                              }`}
-                            >
-                              {h.market} · {h.weight_pct.toFixed(1)}%
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 text-right font-medium">
-                            {formatNumber(h.quantity, h.market === 'US' ? 4 : 0)}
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <div className="text-[11px] text-slate-400">
-                              均 {formatMoney(h.avg_cost_orig, h.currency, 2, true)}
-                            </div>
-                            <div className="font-bold">
-                              {formatMoney(h.current_price, h.currency, 2, true)}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 text-right font-medium">
-                            {formatMoney(h.market_value_twd, 'TWD', 0)}
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            <div className={`font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
-                              {formatSignedMoney(h.unrealized_pnl_twd, 'TWD', 0)}
-                            </div>
-                            <div className={`text-[11px] font-semibold ${pnlText(h.unrealized_return_pct)}`}>
-                              {formatPct(h.unrealized_return_pct)}
-                            </div>
-                          </td>
-                          <td className="px-3.5 py-3 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => prefillFromPaperHolding(h, 'BUY')}
-                                className="rounded-md bg-red-500/10 hover:bg-red-500/20 px-2 py-1 text-[11px] font-semibold text-red-600 dark:text-red-400"
-                              >
-                                <Plus className="h-3 w-3 inline -mt-0.5" />
-                                買
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => prefillFromPaperHolding(h, 'SELL')}
-                                className="rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
-                              >
-                                賣出
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onInspectHoldingInCalc(h)}
-                                title="帶入單筆買賣細算停利停損"
-                                className="rounded-md border border-slate-200 dark:border-slate-700 px-1.5 py-1 text-[11px] text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
-                              >
-                                <ArrowRight className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {visibleHoldings.map((h) => {
+                        const badge = STATUS_BADGE[h.status]
+                        const isChanged = h.status !== 'UNCHANGED'
+                        const qtyDecimals = h.market === 'US' ? 4 : 0
+                        return (
+                          <tr
+                            key={`${h.market}-${h.symbol}`}
+                            className={`transition ${
+                              isChanged
+                                ? 'bg-blue-500/[0.03] dark:bg-blue-500/[0.05] hover:bg-blue-500/[0.07]'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            {/* Symbol & Status */}
+                            <td className="px-3.5 py-2.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-slate-900 dark:text-slate-100">
+                                  {h.symbol}
+                                </span>
+                                <span
+                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[160px]">
+                                {h.name} · 現價 {formatMoney(h.current_price, h.currency, 2, true)}
+                              </div>
+                            </td>
+
+                            {/* Quantity Before -> After */}
+                            <td className="px-3 py-2.5 text-right">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {formatNumber(h.quantity, qtyDecimals)} 股
+                              </div>
+                              {isChanged ? (
+                                <div className="text-[11px] text-slate-400">
+                                  原 {formatNumber(h.baseline_quantity, qtyDecimals)}{' '}
+                                  <span
+                                    className={`font-semibold ${
+                                      h.delta_quantity > 0
+                                        ? 'text-blue-600 dark:text-blue-400'
+                                        : 'text-amber-600 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    ({h.delta_quantity > 0 ? '+' : ''}
+                                    {formatNumber(h.delta_quantity, qtyDecimals)})
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-slate-400">未變動</div>
+                              )}
+                            </td>
+
+                            {/* Avg Cost Before -> After */}
+                            <td className="px-3 py-2.5 text-right">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {h.quantity > 0
+                                  ? formatMoney(h.avg_cost_orig, h.currency, 2, true)
+                                  : '已清倉'}
+                              </div>
+                              {h.status === 'ADDED' || h.status === 'REDUCED' ? (
+                                <div className="text-[11px] text-slate-400">
+                                  原 {formatMoney(h.baseline_avg_cost_orig, h.currency, 2, true)}
+                                  {Math.abs(h.delta_avg_cost_pct) >= 0.01 && (
+                                    <span
+                                      className={`ml-1 font-semibold ${
+                                        h.delta_avg_cost_pct < 0
+                                          ? 'text-emerald-600 dark:text-emerald-400'
+                                          : 'text-amber-600 dark:text-amber-400'
+                                      }`}
+                                    >
+                                      ({formatSignedDeltaPct(h.delta_avg_cost_pct)})
+                                    </span>
+                                  )}
+                                </div>
+                              ) : h.status === 'CLOSED' ? (
+                                <div className="text-[11px] text-slate-400">
+                                  原 {formatMoney(h.baseline_avg_cost_orig, h.currency, 2, true)}
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-slate-400">
+                                  {h.status === 'NEW' ? '新建立成本' : '—'}
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Weight & Market Value */}
+                            <td className="px-3 py-2.5 text-right">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {h.weight_pct.toFixed(1)}%
+                                {Math.abs(h.delta_weight_pct) >= 0.05 && (
+                                  <span
+                                    className={`ml-1 text-[11px] font-semibold ${
+                                      h.delta_weight_pct > 0
+                                        ? 'text-blue-600 dark:text-blue-400'
+                                        : 'text-amber-600 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    ({formatSignedDeltaPct(h.delta_weight_pct, 'pp')})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                市值 {formatMoney(h.market_value_twd, 'TWD', 0)}
+                              </div>
+                            </td>
+
+                            {/* P&L Impact */}
+                            <td className="px-3 py-2.5 text-right">
+                              {h.quantity > 0 ? (
+                                <div className={`font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
+                                  {formatSignedMoney(h.unrealized_pnl_twd, 'TWD', 0)}{' '}
+                                  <span className="text-[11px] font-semibold">
+                                    ({formatPct(h.unrealized_return_pct)})
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="text-slate-400">未實現歸零</div>
+                              )}
+                              {Math.abs(h.simulated_realized_pnl_twd) >= 1 ? (
+                                <div
+                                  className={`text-[11px] font-semibold ${pnlText(
+                                    h.simulated_realized_pnl_twd
+                                  )}`}
+                                >
+                                  模擬已實現 {formatSignedMoney(h.simulated_realized_pnl_twd, 'TWD', 0)}
+                                </div>
+                              ) : isChanged && Math.abs(h.delta_unrealized_pnl_twd) >= 1 ? (
+                                <div className="text-[11px] text-slate-400">
+                                  原 {formatSignedMoney(h.baseline_unrealized_pnl_twd, 'TWD', 0)}
+                                </div>
+                              ) : null}
+                            </td>
+
+                            {/* Quick Actions */}
+                            <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => selectHoldingForOrder(h, 'BUY')}
+                                  className="rounded-md bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20"
+                                >
+                                  加碼
+                                </button>
+                                {h.quantity > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => selectHoldingForOrder(h, 'SELL')}
+                                    className="rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                                  >
+                                    減碼
+                                  </button>
+                                )}
+                                {h.quantity > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspectHoldingInCalc(h)}
+                                    className="rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  >
+                                    細算
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 {/* Mobile Cards */}
-                <div className="md:hidden divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
-                  {paper.holdings.map((h) => (
-                    <div key={`${h.market}-${h.symbol}`} className="p-3.5 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-sm">{h.symbol}</span>
-                            <span className="text-xs text-slate-500">
-                              {h.name !== h.symbol ? h.name : ''}
-                            </span>
+                <div className="md:hidden divide-y divide-slate-200/70 dark:divide-slate-800">
+                  {visibleHoldings.map((h) => {
+                    const badge = STATUS_BADGE[h.status]
+                    const qtyDecimals = h.market === 'US' ? 4 : 0
+                    return (
+                      <div key={`${h.market}-${h.symbol}`} className="p-3.5 space-y-2 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-slate-900 dark:text-slate-100">
+                                {h.symbol} {h.name}
+                              </span>
+                              <span
+                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                              現價 {formatMoney(h.current_price, h.currency, 2, true)} · 權重{' '}
+                              {h.baseline_weight_pct.toFixed(1)}% → {h.weight_pct.toFixed(1)}%
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-400">
-                            {formatNumber(h.quantity, h.market === 'US' ? 4 : 0)} 股 · 均{' '}
-                            {formatMoney(h.avg_cost_orig, h.currency, 2, true)} → 現{' '}
-                            {formatMoney(h.current_price, h.currency, 2, true)}
+                          <div className="text-right tabular-nums">
+                            {h.quantity > 0 ? (
+                              <div className={`font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
+                                {formatSignedMoney(h.unrealized_pnl_twd, 'TWD', 0)}
+                              </div>
+                            ) : (
+                              <div className="text-slate-400 font-medium">已清倉</div>
+                            )}
+                            {Math.abs(h.simulated_realized_pnl_twd) >= 1 && (
+                              <div
+                                className={`text-[11px] font-semibold ${pnlText(
+                                  h.simulated_realized_pnl_twd
+                                )}`}
+                              >
+                                實現 {formatSignedMoney(h.simulated_realized_pnl_twd, 'TWD', 0)}
+                              </div>
+                            )}
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className={`text-sm font-bold ${pnlText(h.unrealized_pnl_twd)}`}>
-                            {formatSignedMoney(h.unrealized_pnl_twd, 'TWD', 0)}
+
+                        <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 p-2 text-[11px] tabular-nums">
+                          <div>
+                            <span className="text-slate-400">股數：</span>
+                            {formatNumber(h.baseline_quantity, qtyDecimals)} →{' '}
+                            <strong>{formatNumber(h.quantity, qtyDecimals)}</strong>
                           </div>
-                          <div className={`text-[11px] font-semibold ${pnlText(h.unrealized_return_pct)}`}>
-                            {formatPct(h.unrealized_return_pct)}
+                          <div>
+                            <span className="text-slate-400">均價：</span>
+                            {h.baseline_avg_cost_orig > 0
+                              ? formatMoney(h.baseline_avg_cost_orig, h.currency, 2, true)
+                              : '—'}{' '}
+                            →{' '}
+                            <strong>
+                              {h.quantity > 0
+                                ? formatMoney(h.avg_cost_orig, h.currency, 2, true)
+                                : '—'}
+                            </strong>
                           </div>
                         </div>
-                      </div>
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="text-xs text-slate-500">
-                          市值 {formatMoney(h.market_value_twd, 'TWD', 0)}
-                        </span>
+
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => prefillFromPaperHolding(h, 'BUY')}
-                            className="rounded-lg bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-600 dark:text-red-400"
+                            onClick={() => selectHoldingForOrder(h, 'BUY')}
+                            className="flex-1 rounded-lg bg-red-500/10 py-1.5 text-[11px] font-semibold text-red-600 dark:text-red-400"
                           >
-                            加碼
+                            模擬加碼
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => prefillFromPaperHolding(h, 'SELL')}
-                            className="rounded-lg bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
-                          >
-                            賣出
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onInspectHoldingInCalc(h)}
-                            className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400"
-                          >
-                            細算
-                          </button>
+                          {h.quantity > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => selectHoldingForOrder(h, 'SELL')}
+                              className="flex-1 rounded-lg bg-emerald-500/10 py-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400"
+                            >
+                              模擬減碼
+                            </button>
+                          )}
+                          {h.quantity > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectHoldingInCalc(h)}
+                              className="rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-300"
+                            >
+                              細算
+                            </button>
+                          )}
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </>
             )}
           </div>
 
-          {/* Paper Holdings P&L Chart */}
-          {holdingsChartData.length > 0 && (
-            <div className="card p-4 sm:p-5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold">模擬持倉未實現損益分佈</h3>
-                <span className="text-[11px] text-slate-400">TWD</span>
+          {/* Visual Before vs After Comparison Chart */}
+          {comparisonChartData.length > 0 && (
+            <div className="card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    模擬前後視覺化對比
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    比較前 {comparisonChartData.length} 檔標的在目前與模擬後的結構差異
+                  </p>
+                </div>
+                <div className="seg">
+                  <button
+                    type="button"
+                    onClick={() => setChartMetric('weight')}
+                    className={`seg-btn ${chartMetric === 'weight' ? 'seg-btn-active' : ''}`}
+                  >
+                    權重對比 (%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartMetric('pnl')}
+                    className={`seg-btn ${chartMetric === 'pnl' ? 'seg-btn-active' : ''}`}
+                  >
+                    未實現損益 (TWD)
+                  </button>
+                </div>
               </div>
-              <div className="h-44 w-full">
+
+              <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={holdingsChartData}
-                    margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                    data={comparisonChartData}
+                    margin={{ top: 8, right: 12, left: 4, bottom: 4 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
                     <XAxis
-                      dataKey="symbol"
+                      dataKey="name"
                       tick={{ fill: axisColor, fontSize: 11 }}
                       axisLine={{ stroke: gridColor }}
                       tickLine={false}
@@ -1473,137 +1683,168 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
                       tick={{ fill: axisColor, fontSize: 11 }}
                       axisLine={false}
                       tickLine={false}
-                      width={54}
-                      tickFormatter={(v: number) =>
-                        Math.abs(v) >= 10000
-                          ? `${(v / 10000).toFixed(1)}萬`
-                          : v.toLocaleString('zh-TW')
+                      tickFormatter={(v) =>
+                        chartMetric === 'weight'
+                          ? `${v}%`
+                          : Math.abs(v) >= 10000
+                            ? `${(v / 10000).toFixed(0)}萬`
+                            : String(v)
                       }
                     />
+                    <ReferenceLine y={0} stroke={axisColor} strokeOpacity={0.5} />
                     <Tooltip
-                      cursor={{
-                        fill:
-                          theme === 'dark' ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.04)',
-                      }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload || !payload.length) return null
-                        const d = payload[0].payload as (typeof holdingsChartData)[number]
-                        return (
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg tabular-nums space-y-0.5">
-                            <div className="font-bold">
-                              {d.symbol} {d.name !== d.symbol ? d.name : ''}
-                            </div>
-                            <div className={`font-semibold ${pnlText(d.pnlTwd)}`}>
-                              未實現：{formatSignedMoney(d.pnlTwd, 'TWD', 0)} ({formatPct(d.retPct)})
-                            </div>
-                          </div>
-                        )
-                      }}
+                      contentStyle={tooltipStyle}
+                      labelFormatter={(_label, payload) =>
+                        payload?.[0]?.payload?.fullName ?? String(_label)
+                      }
+                      formatter={(value: number, name: string) =>
+                        chartMetric === 'weight'
+                          ? [`${Number(value).toFixed(2)}%`, name]
+                          : [formatSignedMoney(Number(value), 'TWD', 0), name]
+                      }
                     />
-                    <ReferenceLine y={0} stroke={zeroLineColor} strokeWidth={1.2} />
-                    <Bar dataKey="pnlTwd" radius={[4, 4, 0, 0]}>
-                      {holdingsChartData.map((entry) => (
-                        <Cell
-                          key={entry.symbol}
-                          fill={entry.pnlTwd >= 0 ? upColorHex : downColorHex}
-                        />
-                      ))}
-                    </Bar>
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
+                    <Bar
+                      dataKey={chartMetric === 'weight' ? 'beforeWeight' : 'beforePnl'}
+                      name="目前實際"
+                      fill={theme === 'dark' ? '#475569' : '#94a3b8'}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={24}
+                    />
+                    <Bar
+                      dataKey={chartMetric === 'weight' ? 'afterWeight' : 'afterPnl'}
+                      name="模擬後"
+                      fill={chartMetric === 'weight' ? '#3b82f6' : upColorHex}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={24}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             </div>
           )}
-
-          {/* Paper Order History Card */}
-          <div className="card overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold">
-                模擬成交紀錄（{paper.total_orders_count} 筆）
-              </h3>
-              {paper.orders.length > 10 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllOrders((v) => !v)}
-                  className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  {showAllOrders ? '收合為最近 10 筆' : `展開全部 (${paper.orders.length})`}
-                </button>
-              )}
-            </div>
-
-            {visibleOrders.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-400">
-                尚無模擬成交紀錄
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
-                {visibleOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="px-4 py-3 flex items-start sm:items-center justify-between gap-3 text-xs hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition"
-                  >
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                            ord.side === 'BUY'
-                              ? 'bg-red-500/15 text-red-600 dark:text-red-400'
-                              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          {ord.side === 'BUY' ? '買進' : '賣出'}
-                        </span>
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {ord.symbol}
-                        </span>
-                        <span className="text-slate-500 truncate max-w-[110px]">
-                          {ord.name !== ord.symbol ? ord.name : ''}
-                        </span>
-                        <span className="text-slate-400">
-                          {formatNumber(ord.quantity, ord.market === 'US' ? 4 : 0)} 股 @{' '}
-                          {formatMoney(ord.price, ord.currency, 2, true)}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2">
-                        <span>{formatDateTime(ord.executed_at)}</span>
-                        <span>
-                          費稅 {formatMoney(ord.fee + ord.tax, ord.currency, ord.market === 'US' ? 2 : 0)}
-                        </span>
-                        {ord.note && <span className="text-slate-500">· {ord.note}</span>}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <div className="text-right">
-                        <div className="font-semibold text-slate-800 dark:text-slate-100">
-                          {ord.side === 'BUY' ? '-' : '+'}
-                          {formatMoney(ord.total_twd, 'TWD', 0)}
-                        </div>
-                        {ord.realized_pnl_twd !== null && (
-                          <div className={`text-[11px] font-bold ${pnlText(ord.realized_pnl_twd)}`}>
-                            損益 {formatSignedMoney(ord.realized_pnl_twd, 'TWD', 0)}
-                          </div>
-                        )}
-                      </div>
-                      {!isViewer && (
-                        <button
-                          type="button"
-                          disabled={deleteOrderMutation.isPending}
-                          onClick={() => deleteOrderMutation.mutate(ord.id)}
-                          title="撤銷此筆模擬紀錄"
-                          className="rounded-lg p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
+      </div>
+
+      {/* Bottom Card: Simulated Trade Queue */}
+      <div className="card overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              已加入的模擬交易明細 ({paper.total_orders_count})
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              移除任一筆模擬交易即可即時還原並重新計算對目前持倉的影響
+            </p>
+          </div>
+          {paper.orders.length > 10 && (
+            <button
+              type="button"
+              onClick={() => setShowAllOrders((v) => !v)}
+              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              {showAllOrders ? '收合' : `顯示全部 (${paper.orders.length})`}
+            </button>
+          )}
+        </div>
+
+        {displayedOrders.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            目前尚未加入模擬交易。從上方表單選擇現有持股或搜尋新標的，即可模擬買進／賣出後的投組變化。
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/70 text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="px-3.5 py-2.5 text-left font-medium">方向 / 標的</th>
+                  <th className="px-3 py-2.5 text-right font-medium">數量</th>
+                  <th className="px-3 py-2.5 text-right font-medium">模擬成交價</th>
+                  <th className="px-3 py-2.5 text-right font-medium hidden sm:table-cell">
+                    手續費 / 稅
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-medium">資金影響 (TWD)</th>
+                  <th className="px-3 py-2.5 text-right font-medium">預估已實現</th>
+                  <th className="px-3 py-2.5 text-left font-medium hidden md:table-cell">備註</th>
+                  <th className="px-3.5 py-2.5 text-right font-medium">移除</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 tabular-nums">
+                {displayedOrders.map((o) => {
+                  const isBuy = o.side === 'BUY'
+                  return (
+                    <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-3.5 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              isBuy
+                                ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            {isBuy ? '買進' : '賣出'}
+                          </span>
+                          <span className="font-bold text-slate-900 dark:text-slate-100">
+                            {o.symbol}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400 truncate max-w-[110px]">
+                            {o.name}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-medium">
+                        {formatNumber(o.quantity, o.market === 'US' ? 4 : 0)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        {formatMoney(o.price, o.currency, 2, true)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-slate-500 hidden sm:table-cell">
+                        {formatMoney((o.fee + o.tax) * o.fx_rate, 'TWD', 0)}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-semibold ${
+                          isBuy
+                            ? 'text-blue-600 dark:text-blue-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {isBuy
+                          ? `-${formatMoney(o.total_twd, 'TWD', 0)}`
+                          : `+${formatMoney(o.total_twd, 'TWD', 0)}`}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold">
+                        {o.realized_pnl_twd !== null ? (
+                          <span className={pnlBadge(o.realized_pnl_twd)}>
+                            {formatSignedMoney(o.realized_pnl_twd, 'TWD', 0)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-left text-slate-500 dark:text-slate-400 hidden md:table-cell max-w-[180px] truncate">
+                        {o.note || '—'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        {!isViewer && (
+                          <button
+                            type="button"
+                            onClick={() => deleteOrderMutation.mutate(o.id)}
+                            disabled={deleteOrderMutation.isPending}
+                            title="移除此筆模擬交易"
+                            className="inline-flex items-center justify-center rounded-lg p-1.5 text-slate-400 hover:bg-red-500/10 hover:text-red-500 transition disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )

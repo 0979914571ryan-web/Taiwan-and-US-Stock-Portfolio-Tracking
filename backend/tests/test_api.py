@@ -1566,102 +1566,123 @@ def test_paper_trading_full_lifecycle_and_isolation(client: TestClient):
     headers = {"Authorization": f"Bearer {r_setup.json()['access_token']}"}
     _create_broker(client, headers, name="模擬費率券商")
 
-    # 1. Default summary starts with NT$ 1,000,000 cash and 0 holdings
+    # Seed a real holding: 1000 shares of 2330 @ 1000 TWD (mock live price is 1100)
+    r_real_buy = client.post(
+        "/api/transactions",
+        json={
+            "trade_date": "2025-05-02",
+            "tx_type": "BUY",
+            "market": "TW",
+            "symbol": "2330",
+            "quantity": 1000,
+            "price": 1000,
+        },
+        headers=headers,
+    )
+    assert r_real_buy.status_code == 201, r_real_buy.text
+
+    # 1. Default summary starts from the user's real holding (1000 shares of 2330, UNCHANGED)
     r0 = client.get("/api/paper/summary", headers=headers)
     assert r0.status_code == 200, r0.text
     s0 = r0.json()
-    assert s0["initial_cash_twd"] == 1_000_000.0
-    assert s0["cash_twd"] == 1_000_000.0
-    assert s0["holdings"] == []
+    assert s0["baseline"]["holdings_count"] == 1
+    assert s0["simulated"]["holdings_count"] == 1
+    assert s0["delta_market_value_twd"] == 0.0
+    assert s0["net_cash_flow_twd"] == 0.0
+    assert len(s0["holdings"]) == 1
+    assert s0["holdings"][0]["symbol"] == "2330"
+    assert s0["holdings"][0]["status"] == "UNCHANGED"
+    assert s0["holdings"][0]["baseline_quantity"] == 1000.0
+    assert s0["holdings"][0]["quantity"] == 1000.0
 
-    # 2. Buy 500 shares of 2330 at custom limit price 1000 (live mock price is 1100)
-    r_buy_tw = client.post(
+    # 2. Simulate averaging down: buy 1000 more 2330 @ 900 -> avg drops from 1000 to 950, status ADDED
+    r_add = client.post(
         "/api/paper/orders",
-        json={"side": "BUY", "symbol": "2330.TW", "quantity": 500, "price": 1000, "note": "突破試單"},
+        json={"side": "BUY", "symbol": "2330.TW", "quantity": 1000, "price": 900, "note": "逢低加碼"},
         headers=headers,
     )
-    assert r_buy_tw.status_code == 201, r_buy_tw.text
-    s1 = r_buy_tw.json()
-    assert len(s1["holdings"]) == 1
+    assert r_add.status_code == 201, r_add.text
+    s1 = r_add.json()
+    assert s1["changed_holdings_count"] == 1
+    assert s1["net_cash_flow_twd"] < -900_000.0
     h_2330 = s1["holdings"][0]
-    assert h_2330["symbol"] == "2330"
-    assert h_2330["quantity"] == 500.0
-    assert h_2330["current_price"] == 1100.0
-    assert h_2330["unrealized_pnl_twd"] > 45_000.0  # (1100-1000)*500 minus fees/tax
-    buy_tw_order_id = s1["orders"][0]["id"]
+    assert h_2330["status"] == "ADDED"
+    assert h_2330["baseline_quantity"] == 1000.0
+    assert h_2330["quantity"] == 2000.0
+    assert h_2330["delta_quantity"] == 1000.0
+    assert h_2330["baseline_avg_cost_orig"] == 1000.0
+    assert h_2330["avg_cost_orig"] == 950.0
+    assert h_2330["delta_avg_cost_pct"] == -5.0
+    add_order_id = s1["orders"][0]["id"]
 
-    # Ensure real portfolio remains completely untouched
+    # Ensure real portfolio remains completely untouched (still 1000 shares)
     r_real = client.get("/api/portfolio/summary", headers=headers)
     assert r_real.status_code == 200
-    assert r_real.json()["holdings"] == []
+    assert len(r_real.json()["holdings"]) == 1
+    assert r_real.json()["holdings"][0]["quantity"] == 1000.0
 
-    # 3. Buy 10 shares of NVDA at live market price (omitting price -> mock 140 USD @ 32 FX = 44,800 TWD)
-    r_buy_us = client.post(
+    # 3. Simulate buying a brand-new US stock (10 shares NVDA @ live 140 USD) -> status NEW, TW/US weights shift
+    r_new_us = client.post(
         "/api/paper/orders",
         json={"side": "BUY", "symbol": "NVDA", "quantity": 10},
         headers=headers,
     )
-    assert r_buy_us.status_code == 201, r_buy_us.text
-    s2 = r_buy_us.json()
-    assert len(s2["holdings"]) == 2
-    assert any(h["symbol"] == "NVDA" and h["market"] == "US" and h["quantity"] == 10.0 for h in s2["holdings"])
+    assert r_new_us.status_code == 201, r_new_us.text
+    s2 = r_new_us.json()
+    assert s2["baseline"]["holdings_count"] == 1
+    assert s2["simulated"]["holdings_count"] == 2
+    assert s2["baseline"]["us_weight_pct"] == 0.0
+    assert s2["simulated"]["us_weight_pct"] > 0.0
+    nvda_h = next(h for h in s2["holdings"] if h["symbol"] == "NVDA")
+    assert nvda_h["status"] == "NEW"
+    assert nvda_h["baseline_quantity"] == 0.0
+    assert nvda_h["quantity"] == 10.0
 
-    # 4. Reject insufficient cash buy & reject oversell
-    r_too_big = client.post(
-        "/api/paper/orders",
-        json={"side": "BUY", "symbol": "2330", "quantity": 1000, "price": 1000},
-        headers=headers,
-    )
-    assert r_too_big.status_code == 400
-
+    # 4. Reject oversell beyond real + simulated shares (2330 has 2000, selling 2500 fails)
     r_oversell = client.post(
         "/api/paper/orders",
-        json={"side": "SELL", "symbol": "2330", "quantity": 600, "price": 1100},
+        json={"side": "SELL", "symbol": "2330", "quantity": 2500, "price": 1150},
         headers=headers,
     )
     assert r_oversell.status_code == 400
 
-    # 5. Sell 200 shares of 2330 at 1200 -> locks realized profit, win rate 100%
+    # 5. Simulate selling 1500 shares of 2330 @ 1200 -> FIFO consumes real 1000@1000 + sim 500@900
     r_sell = client.post(
         "/api/paper/orders",
-        json={"side": "SELL", "symbol": "2330", "quantity": 200, "price": 1200, "note": "停利"},
+        json={"side": "SELL", "symbol": "2330", "quantity": 1500, "price": 1200, "note": "分批停利"},
         headers=headers,
     )
     assert r_sell.status_code == 201, r_sell.text
     s3 = r_sell.json()
-    assert s3["realized_pnl_twd"] > 38_000.0
+    assert s3["simulated_realized_pnl_twd"] > 340_000.0
     assert s3["closed_trades_count"] == 1
     assert s3["win_trades_count"] == 1
-    assert s3["win_rate_pct"] == 100.0
+    h_2330_after = next(h for h in s3["holdings"] if h["symbol"] == "2330")
+    assert h_2330_after["status"] == "REDUCED"
+    assert h_2330_after["quantity"] == 500.0
+    assert h_2330_after["delta_quantity"] == -500.0
+    assert h_2330_after["simulated_realized_pnl_twd"] > 340_000.0
     sell_order_id = s3["orders"][0]["id"]
 
-    # 6. Deleting earlier 2330 BUY while SELL exists must fail; deleting SELL succeeds
-    r_del_buy = client.delete(f"/api/paper/orders/{buy_tw_order_id}", headers=headers)
-    assert r_del_buy.status_code == 400
+    # 6. Deleting earlier 2330 BUY while 1500-share SELL exists must fail (only 1000 real shares); deleting SELL succeeds
+    r_del_add = client.delete(f"/api/paper/orders/{add_order_id}", headers=headers)
+    assert r_del_add.status_code == 400
 
     r_del_sell = client.delete(f"/api/paper/orders/{sell_order_id}", headers=headers)
     assert r_del_sell.status_code == 200, r_del_sell.text
-    assert r_del_sell.json()["realized_pnl_twd"] == 0.0
+    assert r_del_sell.json()["simulated_realized_pnl_twd"] == 0.0
 
-    # 7. Deposit +200,000 then withdraw -100,000 -> total_pnl_twd stays unaffected by cash flows
-    pnl_before_cf = r_del_sell.json()["total_pnl_twd"]
-    r_dep = client.post("/api/paper/cash", json={"amount_twd": 200_000}, headers=headers)
-    assert r_dep.status_code == 200, r_dep.text
-    assert abs(r_dep.json()["total_pnl_twd"] - pnl_before_cf) < 0.05
-
-    r_wd = client.post("/api/paper/cash", json={"amount_twd": -100_000}, headers=headers)
-    assert r_wd.status_code == 200, r_wd.text
-    assert r_wd.json()["initial_cash_twd"] == 1_100_000.0
-    assert abs(r_wd.json()["total_pnl_twd"] - pnl_before_cf) < 0.05
-
-    # 8. Reset paper account to NT$ 3,000,000
-    r_reset = client.post("/api/paper/reset", json={"initial_cash_twd": 3_000_000}, headers=headers)
+    # 7. Reset clears all simulated orders and restores pure real holdings baseline
+    r_reset = client.post("/api/paper/reset", headers=headers)
     assert r_reset.status_code == 200, r_reset.text
     sr = r_reset.json()
-    assert sr["initial_cash_twd"] == 3_000_000.0
-    assert sr["cash_twd"] == 3_000_000.0
-    assert sr["holdings"] == []
-    assert sr["orders"] == []
+    assert sr["total_orders_count"] == 0
+    assert sr["changed_holdings_count"] == 0
+    assert sr["delta_market_value_twd"] == 0.0
+    assert len(sr["holdings"]) == 1
+    assert sr["holdings"][0]["symbol"] == "2330"
+    assert sr["holdings"][0]["status"] == "UNCHANGED"
+    assert sr["holdings"][0]["quantity"] == 1000.0
 
 
 

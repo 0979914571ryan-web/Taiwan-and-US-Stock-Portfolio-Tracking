@@ -554,7 +554,7 @@ def get_single_quote(
         sym = sym[:-4]
         mkt = "TW"
     else:
-        mkt = market or ("TW" if is_tw_symbol(sym) else "US")
+        mkt = market or ("TW" if (sym in ("^TWII", "^TWOII") or is_tw_symbol(sym)) else "US")
 
     quotes, usd_twd, updated_at = provider.get_quotes([(sym, mkt)], force_refresh=False)
     q = quotes.get(sym)
@@ -563,7 +563,12 @@ def get_single_quote(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"查無 {sym} 的即時報價，請確認代號或手動輸入價格",
         )
-    name = (q.company_name or "").strip() or resolve_known_company_name(sym) or sym
+    name = (
+        (q.company_name or "").strip()
+        or BENCHMARK_PRESETS.get(sym)
+        or resolve_known_company_name(sym)
+        or sym
+    )
     return LiveQuoteResponse(
         symbol=sym,
         name=name,

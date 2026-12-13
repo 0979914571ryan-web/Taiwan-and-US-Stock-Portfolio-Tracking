@@ -774,7 +774,7 @@ class LiveQuoteResponse(BaseModel):
     updated_at: datetime
 
 
-# ===== Paper Trading (模擬交易) Schemas =====
+# ===== Paper Trading (模擬交易：基於目前持倉的模擬影響) Schemas =====
 class PaperOrderCreate(BaseModel):
     side: Literal["BUY", "SELL"]
     symbol: str = Field(..., min_length=1, max_length=32)
@@ -788,12 +788,8 @@ class PaperOrderCreate(BaseModel):
     note: Optional[str] = Field(default=None, max_length=200)
 
 
-class PaperCashAdjustRequest(BaseModel):
-    amount_twd: float = Field(..., description="正數代表追加資金，負數代表提領資金")
-
-
 class PaperResetRequest(BaseModel):
-    initial_cash_twd: float = Field(default=1_000_000.0, ge=10_000.0, le=1_000_000_000.0)
+    pass
 
 
 class PaperOrderRead(BaseModel):
@@ -815,12 +811,36 @@ class PaperOrderRead(BaseModel):
     note: str = ""
 
 
+class PaperPortfolioMetrics(BaseModel):
+    total_market_value_twd: float
+    total_cost_twd: float
+    total_est_sell_cost_twd: float
+    unrealized_pnl_twd: float
+    unrealized_return_pct: float
+    day_change_twd: float
+    day_change_pct: float
+    holdings_count: int
+    tw_weight_pct: float
+    us_weight_pct: float
+
+
 class PaperHoldingRead(BaseModel):
     market: Literal["TW", "US"]
     symbol: str
     name: str
     is_etf: bool
     currency: Literal["TWD", "USD"]
+    status: Literal["UNCHANGED", "ADDED", "REDUCED", "NEW", "CLOSED"]
+    # Current real baseline
+    baseline_quantity: float
+    baseline_avg_cost_orig: float
+    baseline_avg_cost_twd: float
+    baseline_total_cost_twd: float
+    baseline_market_value_twd: float
+    baseline_unrealized_pnl_twd: float
+    baseline_unrealized_return_pct: float
+    baseline_weight_pct: float
+    # After simulated trades
     quantity: float
     avg_cost_orig: float
     avg_cost_twd: float
@@ -837,28 +857,39 @@ class PaperHoldingRead(BaseModel):
     day_change_twd: float
     day_change_pct: float
     weight_pct: float
+    # Deltas (after - before)
+    delta_quantity: float
+    delta_avg_cost_orig: float
+    delta_avg_cost_pct: float
+    delta_cost_twd: float
+    delta_market_value_twd: float
+    delta_unrealized_pnl_twd: float
+    delta_unrealized_return_pct: float
+    delta_weight_pct: float
+    simulated_realized_pnl_twd: float
 
 
 class PaperSummaryResponse(BaseModel):
-    initial_cash_twd: float
-    cash_twd: float
     usd_twd_rate: float
     quotes_updated_at: datetime
-    total_market_value_twd: float
-    total_est_sell_cost_twd: float
-    total_equity_twd: float
-    net_liquidation_twd: float
-    total_cost_twd: float
-    unrealized_pnl_twd: float
-    realized_pnl_twd: float
-    total_pnl_twd: float
-    total_return_pct: float
-    day_change_twd: float
-    day_change_pct: float
+    baseline: PaperPortfolioMetrics
+    simulated: PaperPortfolioMetrics
+    delta_market_value_twd: float
+    delta_market_value_pct: float
+    delta_cost_twd: float
+    delta_unrealized_pnl_twd: float
+    delta_unrealized_return_pct: float
+    delta_day_change_twd: float
+    total_buy_amount_twd: float
+    total_sell_proceeds_twd: float
+    net_cash_flow_twd: float
+    simulated_realized_pnl_twd: float
+    total_pnl_impact_twd: float
     total_orders_count: int
+    changed_holdings_count: int
     closed_trades_count: int
     win_trades_count: int
     loss_trades_count: int
-    win_rate_pct: Optional[float] = None
+    warnings: List[str] = []
     holdings: List[PaperHoldingRead]
     orders: List[PaperOrderRead]

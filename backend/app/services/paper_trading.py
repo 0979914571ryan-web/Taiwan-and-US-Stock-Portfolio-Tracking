@@ -1,35 +1,39 @@
 """
-Paper Trading (模擬交易) Service.
+Paper Trading (模擬交易：基於目前持倉的模擬影響) Service.
 
-Stores each user's isolated virtual trading ledger inside AppSetting (`user:{user_id}:paper_trading`)
-so zero schema migration is needed, cross-device sync works automatically, and real portfolio tables
-are never touched.
+Starts from the user's live real holdings (computed from actual Account/Transaction/Dividend
+records via the exact same accounting & split-adjustment engine as /api/portfolio/summary)
+and overlays hypothetical BUY/SELL trades stored in AppSetting (`user:{user_id}:paper_trading`).
 
-All positions, cash balances, FIFO realized P&L, and mark-to-market unrealized P&L are deterministically
-replayed from (initial_cash_twd, orders) using the exact brokerage fee & tax rules in accounting.py.
+Real portfolio tables are NEVER modified. Every response returns complete Before (baseline),
+After (simulated), and Delta metrics at both portfolio and per-holding levels.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from datetime import date, datetime, timezone
+from typing import Dict, List, Literal, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.models import Account, AppSetting
+from app.models import Account, AppSetting, Dividend, Transaction
+from app.routers.settings import get_user_preferences
 from app.schemas import (
     PaperHoldingRead,
     PaperOrderCreate,
     PaperOrderRead,
+    PaperPortfolioMetrics,
     PaperSummaryResponse,
 )
 from app.services.accounting import (
     AccountConfig,
     EPS,
     calculate_fee_and_tax,
+    compute_accounting_state,
     normalize_symbol,
 )
 from app.services.market_data import (
@@ -38,18 +42,24 @@ from app.services.market_data import (
     is_tw_symbol,
     resolve_known_company_name,
 )
-from app.services.portfolio_builder import orm_to_account_configs
+from app.services.portfolio_builder import (
+    orm_to_account_configs,
+    orm_to_dividend_records,
+    orm_to_tx_records,
+    today_taipei,
+)
+from app.services.splits import load_splits_and_ref_closes, normalize_records_for_splits
 
-DEFAULT_PAPER_CASH_TWD = 1_000_000.0
 MAX_PAPER_ORDERS = 500
 
 
 class PaperTradingError(ValueError):
-    """Raised when a paper trading action violates cash, position, or ledger constraints."""
+    """Raised when a simulated trade violates position or ledger constraints."""
 
 
 @dataclass
-class _PaperLot:
+class _SimLot:
+    trade_date: date
     remaining_qty: float
     unit_price_orig: float
     fx_rate: float
@@ -58,28 +68,37 @@ class _PaperLot:
 
 
 @dataclass
-class _ReplayResult:
-    cash_twd: float
-    net_deposited_twd: float
-    lots: Dict[Tuple[str, str], List[_PaperLot]]
+class _BaselineSnapshot:
+    lots: Dict[Tuple[str, str], List[_SimLot]]
     meta: Dict[Tuple[str, str], Tuple[str, bool, str]]  # (name, is_etf, currency)
+    cost_basis_method: str
+    default_acct_cfg: AccountConfig
+    all_acct_cfgs: Dict[int, AccountConfig]
+
+
+@dataclass
+class _ReplayResult:
+    lots: Dict[Tuple[str, str], List[_SimLot]]
+    meta: Dict[Tuple[str, str], Tuple[str, bool, str]]
     realized_pnl_twd: float
+    realized_pnl_by_key: Dict[Tuple[str, str], float]
+    total_buy_amount_twd: float
+    total_sell_proceeds_twd: float
     closed_trades: int
     win_trades: int
     loss_trades: int
     enriched_orders: List[dict]
+    warnings: List[str]
 
 
 def _setting_key(user_id: int) -> str:
     return f"user:{user_id}:paper_trading"
 
 
-def _default_state(initial_cash_twd: float = DEFAULT_PAPER_CASH_TWD) -> dict:
+def _default_state() -> dict:
     return {
-        "initial_cash_twd": round(float(initial_cash_twd), 2),
         "created_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         "orders": [],
-        "cash_flows": [],
     }
 
 
@@ -91,20 +110,12 @@ def load_paper_state(db: Session, user_id: int) -> dict:
         parsed = json.loads(row.value)
         if not isinstance(parsed, dict):
             return _default_state()
-        init_cash = float(parsed.get("initial_cash_twd", DEFAULT_PAPER_CASH_TWD))
-        if init_cash < 0:
-            init_cash = DEFAULT_PAPER_CASH_TWD
         orders = parsed.get("orders", [])
         if not isinstance(orders, list):
             orders = []
-        cash_flows = parsed.get("cash_flows", [])
-        if not isinstance(cash_flows, list):
-            cash_flows = []
         return {
-            "initial_cash_twd": round(init_cash, 2),
             "created_at": str(parsed.get("created_at") or _default_state()["created_at"]),
             "orders": orders,
-            "cash_flows": cash_flows,
         }
     except Exception:
         return _default_state()
@@ -119,25 +130,6 @@ def save_paper_state(db: Session, user_id: int, state: dict) -> None:
     else:
         row.value = payload
     db.commit()
-
-
-def resolve_paper_account_config(
-    db: Session,
-    user_id: int,
-    account_id: Optional[int] = None,
-) -> AccountConfig:
-    accounts_orm = (
-        db.query(Account)
-        .filter(Account.user_id == user_id)
-        .order_by(Account.id.asc())
-        .all()
-    )
-    configs = orm_to_account_configs(accounts_orm)
-    if account_id is not None and account_id in configs:
-        return configs[account_id]
-    if accounts_orm:
-        return configs[accounts_orm[0].id]
-    return AccountConfig(id=0, name="系統預設", account_type="TW_BROKER", currency="TWD")
 
 
 def _clean_symbol_and_market(raw_symbol: str, raw_market: Optional[str]) -> Tuple[str, str]:
@@ -157,46 +149,118 @@ def _infer_is_etf(symbol: str, market: str, explicit: Optional[bool]) -> bool:
     return market == "TW" and symbol.startswith("00")
 
 
+def _load_real_baseline(
+    db: Session,
+    provider: MarketDataProvider,
+    user_id: int,
+) -> _BaselineSnapshot:
+    accounts_orm = (
+        db.query(Account)
+        .filter(Account.user_id == user_id)
+        .order_by(Account.id.asc())
+        .all()
+    )
+    acct_ids = [a.id for a in accounts_orm]
+    accounts = orm_to_account_configs(accounts_orm)
+    default_cfg = (
+        accounts[accounts_orm[0].id]
+        if accounts_orm
+        else AccountConfig(id=0, name="系統預設", account_type="TW_BROKER", currency="TWD")
+    )
+
+    prefs = get_user_preferences(db, user_id)
+    cost_method = str(prefs.get("cost_basis_method") or "FIFO").upper()
+    if cost_method not in ("FIFO", "AVERAGE"):
+        cost_method = "FIFO"
+
+    lots_by_key: Dict[Tuple[str, str], List[_SimLot]] = {}
+    meta_by_key: Dict[Tuple[str, str], Tuple[str, bool, str]] = {}
+
+    if acct_ids:
+        txs = orm_to_tx_records(
+            db.query(Transaction).filter(Transaction.account_id.in_(acct_ids)).all()
+        )
+        divs = orm_to_dividend_records(
+            db.query(Dividend).filter(Dividend.account_id.in_(acct_ids)).all()
+        )
+        if txs:
+            today = today_taipei()
+            splits_map, ref_closes = load_splits_and_ref_closes(
+                db, provider, txs, as_of_date=today
+            )
+            txs, divs = normalize_records_for_splits(
+                txs, divs, splits_map, ref_closes=ref_closes, as_of_date=today
+            )
+        state = compute_accounting_state(
+            accounts, txs, divs, cost_basis_method=cost_method
+        )
+        for (_acct_id, sym, _pos_type), pos_lots in state.lots.items():
+            for lot in pos_lots:
+                if lot.remaining_qty <= EPS:
+                    continue
+                mkt = "US" if lot.market == "US" else "TW"
+                key = (mkt, normalize_symbol(lot.symbol))
+                lots_by_key.setdefault(key, []).append(
+                    _SimLot(
+                        trade_date=lot.trade_date,
+                        remaining_qty=float(lot.remaining_qty),
+                        unit_price_orig=float(lot.unit_price_orig),
+                        fx_rate=float(lot.fx_rate) if mkt == "US" else 1.0,
+                        remaining_cost_orig=float(lot.remaining_cost_orig),
+                        remaining_cost_twd=float(lot.remaining_cost_twd),
+                    )
+                )
+                currency = "USD" if mkt == "US" else "TWD"
+                prev_meta = meta_by_key.get(key)
+                best_name = lot.name or (prev_meta[0] if prev_meta else "") or resolve_known_company_name(key[1]) or key[1]
+                is_etf = bool(lot.is_etf) or (prev_meta[1] if prev_meta else False)
+                meta_by_key[key] = (best_name, is_etf, currency)
+
+        for key in lots_by_key:
+            lots_by_key[key].sort(key=lambda l: l.trade_date)
+
+    return _BaselineSnapshot(
+        lots=lots_by_key,
+        meta=meta_by_key,
+        cost_basis_method=cost_method,
+        default_acct_cfg=default_cfg,
+        all_acct_cfgs=accounts,
+    )
+
+
 def replay_paper_orders(
-    initial_cash_twd: float,
+    baseline_lots: Dict[Tuple[str, str], List[_SimLot]],
+    baseline_meta: Dict[Tuple[str, str], Tuple[str, bool, str]],
     orders: List[dict],
-    cash_flows: Optional[List[dict]] = None,
+    cost_basis_method: str = "FIFO",
+    strict: bool = True,
 ) -> _ReplayResult:
-    cash_twd = float(initial_cash_twd)
-    net_deposited_twd = float(initial_cash_twd)
-    lots: Dict[Tuple[str, str], List[_PaperLot]] = {}
-    meta: Dict[Tuple[str, str], Tuple[str, bool, str]] = {}
+    lots: Dict[Tuple[str, str], List[_SimLot]] = copy.deepcopy(baseline_lots)
+    meta: Dict[Tuple[str, str], Tuple[str, bool, str]] = dict(baseline_meta)
     realized_pnl_twd = 0.0
+    realized_pnl_by_key: Dict[Tuple[str, str], float] = {}
+    total_buy_amount_twd = 0.0
+    total_sell_proceeds_twd = 0.0
     closed_trades = 0
     win_trades = 0
     loss_trades = 0
     enriched_orders: List[dict] = []
+    warnings: List[str] = []
+    today = today_taipei()
 
-    flows_by_idx: Dict[int, List[float]] = {}
-    for cf in cash_flows or []:
-        idx = max(0, min(len(orders), int(cf.get("after_order_index", 0))))
-        amt = float(cf.get("amount_twd", 0.0))
-        flows_by_idx.setdefault(idx, []).append(amt)
-
-    def _apply_flows(at_idx: int) -> None:
-        nonlocal cash_twd, net_deposited_twd
-        for amt in flows_by_idx.get(at_idx, []):
-            if cash_twd + amt < -1e-4:
-                raise PaperTradingError(
-                    f"模擬可用現金不足（目前僅有 NT$ {max(0.0, cash_twd):,.0f}，無法提領 NT$ {abs(amt):,.0f}）"
-                )
-            cash_twd += amt
-            net_deposited_twd += amt
-
-    _apply_flows(0)
-
-    for order_idx, raw in enumerate(orders):
+    for raw in orders:
         side = str(raw.get("side", "BUY")).upper()
         market = "US" if str(raw.get("market", "TW")).upper() == "US" else "TW"
         symbol = normalize_symbol(str(raw.get("symbol", "")))
         currency = "USD" if market == "US" else "TWD"
-        name = str(raw.get("name") or resolve_known_company_name(symbol) or symbol)
-        is_etf = bool(raw.get("is_etf", False))
+        existing_meta = meta.get((market, symbol))
+        name = (
+            str(raw.get("name") or "").strip()
+            or (existing_meta[0] if existing_meta else "")
+            or resolve_known_company_name(symbol)
+            or symbol
+        )
+        is_etf = bool(raw.get("is_etf", existing_meta[1] if existing_meta else False))
         qty = float(raw.get("quantity", 0.0))
         price = float(raw.get("price", 0.0))
         fx = float(raw.get("fx_rate", 1.0)) if market == "US" else 1.0
@@ -208,20 +272,20 @@ def replay_paper_orders(
         key = (market, symbol)
 
         if qty <= EPS or price <= EPS:
-            raise PaperTradingError("模擬交易數量與價格必須大於 0")
+            if strict:
+                raise PaperTradingError("模擬交易數量與價格必須大於 0")
+            warnings.append(f"已略過無效模擬紀錄（{symbol} 數量或價格無效）")
+            continue
 
         meta[key] = (name, is_etf, currency)
 
         if side == "BUY":
             cost_orig = qty * price + fee
             cost_twd = cost_orig * fx
-            if cash_twd + 1e-4 < cost_twd:
-                raise PaperTradingError(
-                    f"模擬可用現金不足（需要 NT$ {cost_twd:,.0f}，目前僅有 NT$ {max(0.0, cash_twd):,.0f}），請減少股數或先追加模擬資金"
-                )
-            cash_twd -= cost_twd
+            total_buy_amount_twd += cost_twd
             lots.setdefault(key, []).append(
-                _PaperLot(
+                _SimLot(
+                    trade_date=today,
                     remaining_qty=qty,
                     unit_price_orig=price,
                     fx_rate=fx,
@@ -229,93 +293,216 @@ def replay_paper_orders(
                     remaining_cost_twd=cost_twd,
                 )
             )
-            enriched = {
-                "id": str(raw.get("id") or uuid.uuid4().hex[:12]),
-                "executed_at": str(raw.get("executed_at") or datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
-                "side": "BUY",
-                "market": market,
-                "symbol": symbol,
-                "name": name,
-                "is_etf": is_etf,
-                "quantity": round(qty, 6),
-                "price": round(price, 4),
-                "currency": currency,
-                "fx_rate": round(fx, 4),
-                "fee": round(fee, 2),
-                "tax": round(tax, 2),
-                "total_twd": round(cost_twd, 2),
-                "realized_pnl_twd": None,
-                "note": note,
-            }
-            enriched_orders.append(enriched)
+            enriched_orders.append(
+                {
+                    "id": str(raw.get("id") or uuid.uuid4().hex[:12]),
+                    "executed_at": str(
+                        raw.get("executed_at")
+                        or datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+                    ),
+                    "side": "BUY",
+                    "market": market,
+                    "symbol": symbol,
+                    "name": name,
+                    "is_etf": is_etf,
+                    "quantity": round(qty, 6),
+                    "price": round(price, 4),
+                    "currency": currency,
+                    "fx_rate": round(fx, 4),
+                    "fee": round(fee, 2),
+                    "tax": round(tax, 2),
+                    "total_twd": round(cost_twd, 2),
+                    "realized_pnl_twd": None,
+                    "note": note,
+                }
+            )
         elif side == "SELL":
             queue = lots.get(key, [])
             avail_qty = sum(l.remaining_qty for l in queue)
             if qty > avail_qty + 1e-6:
-                raise PaperTradingError(
-                    f"模擬持倉股數不足（{symbol} 僅持有 {avail_qty:g} 股，無法賣出 {qty:g} 股）"
-                )
-            to_consume = qty
+                msg = f"模擬賣出股數超過可賣部位（{symbol} 目前可賣 {avail_qty:g} 股，無法賣出 {qty:g} 股）"
+                if strict:
+                    raise PaperTradingError(msg)
+                warnings.append(f"因實際持倉已變動，已略過模擬賣出：{msg}")
+                continue
+
             sold_cost_twd = 0.0
-            while to_consume > EPS and queue:
-                lot = queue[0]
-                take = min(lot.remaining_qty, to_consume)
-                ratio = take / lot.remaining_qty if lot.remaining_qty > EPS else 1.0
-                c_twd = lot.remaining_cost_twd * ratio
-                c_orig = lot.remaining_cost_orig * ratio
-                sold_cost_twd += c_twd
-                lot.remaining_qty -= take
-                lot.remaining_cost_twd -= c_twd
-                lot.remaining_cost_orig -= c_orig
-                to_consume -= take
-                if lot.remaining_qty <= EPS:
-                    queue.pop(0)
+            if cost_basis_method == "AVERAGE":
+                sell_ratio = min(1.0, qty / avail_qty) if avail_qty > EPS else 1.0
+                for lot in queue:
+                    take_qty = lot.remaining_qty * sell_ratio
+                    take_cost_twd = lot.remaining_cost_twd * sell_ratio
+                    take_cost_orig = lot.remaining_cost_orig * sell_ratio
+                    sold_cost_twd += take_cost_twd
+                    lot.remaining_qty -= take_qty
+                    lot.remaining_cost_twd -= take_cost_twd
+                    lot.remaining_cost_orig -= take_cost_orig
+                lots[key] = [l for l in queue if l.remaining_qty > EPS]
+            else:
+                to_consume = qty
+                while to_consume > EPS and queue:
+                    lot = queue[0]
+                    take = min(lot.remaining_qty, to_consume)
+                    ratio = take / lot.remaining_qty if lot.remaining_qty > EPS else 1.0
+                    c_twd = lot.remaining_cost_twd * ratio
+                    c_orig = lot.remaining_cost_orig * ratio
+                    sold_cost_twd += c_twd
+                    lot.remaining_qty -= take
+                    lot.remaining_cost_twd -= c_twd
+                    lot.remaining_cost_orig -= c_orig
+                    to_consume -= take
+                    if lot.remaining_qty <= EPS:
+                        queue.pop(0)
 
             net_proceeds_orig = max(0.0, qty * price - fee - tax)
             net_proceeds_twd = net_proceeds_orig * fx
-            cash_twd += net_proceeds_twd
+            total_sell_proceeds_twd += net_proceeds_twd
             order_realized = net_proceeds_twd - sold_cost_twd
             realized_pnl_twd += order_realized
+            realized_pnl_by_key[key] = realized_pnl_by_key.get(key, 0.0) + order_realized
             closed_trades += 1
             if order_realized > 1e-6:
                 win_trades += 1
             elif order_realized < -1e-6:
                 loss_trades += 1
 
-            enriched = {
-                "id": str(raw.get("id") or uuid.uuid4().hex[:12]),
-                "executed_at": str(raw.get("executed_at") or datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
-                "side": "SELL",
-                "market": market,
-                "symbol": symbol,
-                "name": name,
-                "is_etf": is_etf,
-                "quantity": round(qty, 6),
-                "price": round(price, 4),
-                "currency": currency,
-                "fx_rate": round(fx, 4),
-                "fee": round(fee, 2),
-                "tax": round(tax, 2),
-                "total_twd": round(net_proceeds_twd, 2),
-                "realized_pnl_twd": round(order_realized, 2),
-                "note": note,
-            }
-            enriched_orders.append(enriched)
+            enriched_orders.append(
+                {
+                    "id": str(raw.get("id") or uuid.uuid4().hex[:12]),
+                    "executed_at": str(
+                        raw.get("executed_at")
+                        or datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+                    ),
+                    "side": "SELL",
+                    "market": market,
+                    "symbol": symbol,
+                    "name": name,
+                    "is_etf": is_etf,
+                    "quantity": round(qty, 6),
+                    "price": round(price, 4),
+                    "currency": currency,
+                    "fx_rate": round(fx, 4),
+                    "fee": round(fee, 2),
+                    "tax": round(tax, 2),
+                    "total_twd": round(net_proceeds_twd, 2),
+                    "realized_pnl_twd": round(order_realized, 2),
+                    "note": note,
+                }
+            )
         else:
-            raise PaperTradingError(f"不支援的模擬交易方向：{side}")
-
-        _apply_flows(order_idx + 1)
+            if strict:
+                raise PaperTradingError(f"不支援的模擬交易方向：{side}")
+            warnings.append(f"已略過不支援方向的模擬紀錄：{side}")
 
     return _ReplayResult(
-        cash_twd=cash_twd,
-        net_deposited_twd=net_deposited_twd,
         lots=lots,
         meta=meta,
         realized_pnl_twd=realized_pnl_twd,
+        realized_pnl_by_key=realized_pnl_by_key,
+        total_buy_amount_twd=total_buy_amount_twd,
+        total_sell_proceeds_twd=total_sell_proceeds_twd,
         closed_trades=closed_trades,
         win_trades=win_trades,
         loss_trades=loss_trades,
         enriched_orders=enriched_orders,
+        warnings=warnings,
+    )
+
+
+def _evaluate_position(
+    lot_list: List[_SimLot],
+    mkt: str,
+    is_etf: bool,
+    cur_price: float,
+    prev_close: float,
+    fx: float,
+    acct_cfg: AccountConfig,
+) -> dict:
+    active = [l for l in lot_list if l.remaining_qty > EPS]
+    if not active:
+        return {
+            "qty": 0.0,
+            "avg_cost_orig": 0.0,
+            "avg_cost_twd": 0.0,
+            "cost_twd": 0.0,
+            "mv_orig": 0.0,
+            "mv_twd": 0.0,
+            "prev_mv_twd": 0.0,
+            "day_chg_twd": 0.0,
+            "est_fee_twd": 0.0,
+            "est_tax_twd": 0.0,
+            "est_sell_cost_twd": 0.0,
+            "unrealized_pnl_twd": 0.0,
+            "unrealized_ret_pct": 0.0,
+        }
+    qty = sum(l.remaining_qty for l in active)
+    cost_twd = sum(l.remaining_cost_twd for l in active)
+    gross_orig = sum(l.remaining_qty * l.unit_price_orig for l in active)
+    gross_twd = sum(l.remaining_qty * l.unit_price_orig * l.fx_rate for l in active)
+    avg_cost_orig = gross_orig / qty if qty > EPS else 0.0
+    avg_cost_twd = gross_twd / qty if qty > EPS else 0.0
+
+    mv_orig = qty * cur_price
+    mv_twd = mv_orig * fx
+    prev_mv_twd = qty * prev_close * fx
+    day_chg_twd = mv_twd - prev_mv_twd
+
+    est_fee_orig, est_tax_orig = calculate_fee_and_tax(
+        acct_cfg, "SELL", mkt, qty, cur_price, is_etf=is_etf
+    )
+    est_fee_twd = est_fee_orig * fx
+    est_tax_twd = est_tax_orig * fx
+    est_sell_cost = est_fee_twd + est_tax_twd
+
+    unrealized = mv_twd - est_sell_cost - cost_twd
+    unrealized_ret = (unrealized / cost_twd * 100.0) if cost_twd > EPS else 0.0
+    return {
+        "qty": qty,
+        "avg_cost_orig": avg_cost_orig,
+        "avg_cost_twd": avg_cost_twd,
+        "cost_twd": cost_twd,
+        "mv_orig": mv_orig,
+        "mv_twd": mv_twd,
+        "prev_mv_twd": prev_mv_twd,
+        "day_chg_twd": day_chg_twd,
+        "est_fee_twd": est_fee_twd,
+        "est_tax_twd": est_tax_twd,
+        "est_sell_cost_twd": est_sell_cost,
+        "unrealized_pnl_twd": unrealized,
+        "unrealized_ret_pct": unrealized_ret,
+    }
+
+
+def _make_portfolio_metrics(
+    total_mv_twd: float,
+    total_prev_mv_twd: float,
+    total_cost_twd: float,
+    total_est_sell_cost_twd: float,
+    total_unrealized_pnl_twd: float,
+    holdings_count: int,
+    tw_mv_twd: float,
+    us_mv_twd: float,
+) -> PaperPortfolioMetrics:
+    unrealized_ret = (
+        (total_unrealized_pnl_twd / total_cost_twd * 100.0) if total_cost_twd > EPS else 0.0
+    )
+    day_chg_twd = total_mv_twd - total_prev_mv_twd
+    day_chg_pct = (
+        (day_chg_twd / total_prev_mv_twd * 100.0) if total_prev_mv_twd > EPS else 0.0
+    )
+    tw_weight = (tw_mv_twd / total_mv_twd * 100.0) if total_mv_twd > EPS else 0.0
+    us_weight = (us_mv_twd / total_mv_twd * 100.0) if total_mv_twd > EPS else 0.0
+    return PaperPortfolioMetrics(
+        total_market_value_twd=round(total_mv_twd, 2),
+        total_cost_twd=round(total_cost_twd, 2),
+        total_est_sell_cost_twd=round(total_est_sell_cost_twd, 2),
+        unrealized_pnl_twd=round(total_unrealized_pnl_twd, 2),
+        unrealized_return_pct=round(unrealized_ret, 2),
+        day_change_twd=round(day_chg_twd, 2),
+        day_change_pct=round(day_chg_pct, 2),
+        holdings_count=holdings_count,
+        tw_weight_pct=round(tw_weight, 2),
+        us_weight_pct=round(us_weight, 2),
     )
 
 
@@ -325,18 +512,28 @@ def build_paper_summary(
     user_id: int,
     force_refresh: bool = False,
 ) -> PaperSummaryResponse:
+    baseline = _load_real_baseline(db, provider, user_id)
     state = load_paper_state(db, user_id)
-    initial_cash = float(state["initial_cash_twd"])
-    replay = replay_paper_orders(initial_cash, state["orders"], state.get("cash_flows"))
-    effective_principal = replay.net_deposited_twd if replay.net_deposited_twd > EPS else initial_cash
-    acct_cfg = resolve_paper_account_config(db, user_id)
+    replay = replay_paper_orders(
+        baseline.lots,
+        baseline.meta,
+        state["orders"],
+        cost_basis_method=baseline.cost_basis_method,
+        strict=False,
+    )
 
-    active_keys = [
-        (mkt, sym)
-        for (mkt, sym), lot_list in replay.lots.items()
-        if sum(l.remaining_qty for l in lot_list) > EPS
-    ]
-    symbols_with_market = [(sym, mkt) for mkt, sym in active_keys]
+    all_keys_set = set()
+    for k, lot_list in baseline.lots.items():
+        if sum(l.remaining_qty for l in lot_list) > EPS:
+            all_keys_set.add(k)
+    for k, lot_list in replay.lots.items():
+        if sum(l.remaining_qty for l in lot_list) > EPS:
+            all_keys_set.add(k)
+    for k in replay.realized_pnl_by_key:
+        all_keys_set.add(k)
+
+    all_keys = sorted(all_keys_set)
+    symbols_with_market = [(sym, mkt) for mkt, sym in all_keys]
     quotes: Dict[str, QuoteData]
     quotes, usd_twd, updated_at = provider.get_quotes(
         symbols_with_market, force_refresh=force_refresh
@@ -344,56 +541,148 @@ def build_paper_summary(
     if usd_twd <= EPS:
         usd_twd = 32.0
 
-    holdings: List[PaperHoldingRead] = []
-    total_mv_twd = 0.0
-    total_prev_mv_twd = 0.0
-    total_cost_twd = 0.0
-    total_est_sell_cost_twd = 0.0
-    total_unrealized_pnl_twd = 0.0
+    # First pass: evaluate each symbol for both baseline and simulated
+    eval_rows: List[Tuple[Tuple[str, str], str, bool, str, float, float, float, dict, dict, float]] = []
 
-    for mkt, sym in active_keys:
-        lot_list = [l for l in replay.lots[(mkt, sym)] if l.remaining_qty > EPS]
-        if not lot_list:
-            continue
-        name, is_etf, currency = replay.meta[(mkt, sym)]
+    base_total_mv = base_total_prev_mv = base_total_cost = base_total_sell = base_total_unrl = 0.0
+    base_tw_mv = base_us_mv = 0.0
+    base_count = 0
+
+    sim_total_mv = sim_total_prev_mv = sim_total_cost = sim_total_sell = sim_total_unrl = 0.0
+    sim_tw_mv = sim_us_mv = 0.0
+    sim_count = 0
+
+    for key in all_keys:
+        mkt, sym = key
+        meta_tuple = replay.meta.get(key) or baseline.meta.get(key) or (sym, False, "USD" if mkt == "US" else "TWD")
+        name, is_etf, currency = meta_tuple
         q = quotes.get(sym)
         if (not name or name.upper() == sym.upper()) and q and q.company_name:
             name = q.company_name
         if not name:
             name = resolve_known_company_name(sym) or sym
 
-        qty = sum(l.remaining_qty for l in lot_list)
-        cost_twd = sum(l.remaining_cost_twd for l in lot_list)
-        gross_orig = sum(l.remaining_qty * l.unit_price_orig for l in lot_list)
-        gross_twd = sum(l.remaining_qty * l.unit_price_orig * l.fx_rate for l in lot_list)
-        avg_cost_orig = gross_orig / qty if qty > EPS else 0.0
-        avg_cost_twd = gross_twd / qty if qty > EPS else 0.0
+        base_lots = baseline.lots.get(key, [])
+        sim_lots = replay.lots.get(key, [])
+
+        # Fallback price if quote missing: prefer simulated avg, else baseline avg
+        fallback_px = 0.0
+        for candidate_lots in (sim_lots, base_lots):
+            q_sum = sum(l.remaining_qty for l in candidate_lots if l.remaining_qty > EPS)
+            if q_sum > EPS:
+                fallback_px = sum(
+                    l.remaining_qty * l.unit_price_orig for l in candidate_lots if l.remaining_qty > EPS
+                ) / q_sum
+                break
 
         fx = usd_twd if mkt == "US" else 1.0
-        cur_price = q.price if (q and q.price > 0) else avg_cost_orig
+        cur_price = q.price if (q and q.price > 0) else fallback_px
         prev_close = q.prev_close if (q and q.prev_close > 0) else cur_price
 
-        mv_orig = qty * cur_price
-        mv_twd = mv_orig * fx
-        prev_mv_twd = qty * prev_close * fx
-        day_chg_twd = mv_twd - prev_mv_twd
-        day_chg_pct = ((cur_price - prev_close) / prev_close * 100.0) if prev_close > EPS else 0.0
-
-        est_fee_orig, est_tax_orig = calculate_fee_and_tax(
-            acct_cfg, "SELL", mkt, qty, cur_price, is_etf=is_etf
+        base_eval = _evaluate_position(
+            base_lots, mkt, is_etf, cur_price, prev_close, fx, baseline.default_acct_cfg
         )
-        est_fee_twd = est_fee_orig * fx
-        est_tax_twd = est_tax_orig * fx
-        est_sell_cost = est_fee_twd + est_tax_twd
+        sim_eval = _evaluate_position(
+            sim_lots, mkt, is_etf, cur_price, prev_close, fx, baseline.default_acct_cfg
+        )
+        sym_realized = replay.realized_pnl_by_key.get(key, 0.0)
 
-        unrealized = mv_twd - est_sell_cost - cost_twd
-        unrealized_ret = (unrealized / cost_twd * 100.0) if cost_twd > EPS else 0.0
+        if base_eval["qty"] > EPS:
+            base_count += 1
+            base_total_mv += base_eval["mv_twd"]
+            base_total_prev_mv += base_eval["prev_mv_twd"]
+            base_total_cost += base_eval["cost_twd"]
+            base_total_sell += base_eval["est_sell_cost_twd"]
+            base_total_unrl += base_eval["unrealized_pnl_twd"]
+            if mkt == "US":
+                base_us_mv += base_eval["mv_twd"]
+            else:
+                base_tw_mv += base_eval["mv_twd"]
 
-        total_mv_twd += mv_twd
-        total_prev_mv_twd += prev_mv_twd
-        total_cost_twd += cost_twd
-        total_est_sell_cost_twd += est_sell_cost
-        total_unrealized_pnl_twd += unrealized
+        if sim_eval["qty"] > EPS:
+            sim_count += 1
+            sim_total_mv += sim_eval["mv_twd"]
+            sim_total_prev_mv += sim_eval["prev_mv_twd"]
+            sim_total_cost += sim_eval["cost_twd"]
+            sim_total_sell += sim_eval["est_sell_cost_twd"]
+            sim_total_unrl += sim_eval["unrealized_pnl_twd"]
+            if mkt == "US":
+                sim_us_mv += sim_eval["mv_twd"]
+            else:
+                sim_tw_mv += sim_eval["mv_twd"]
+
+        eval_rows.append(
+            (key, name, is_etf, currency, cur_price, prev_close, fx, base_eval, sim_eval, sym_realized)
+        )
+
+    baseline_metrics = _make_portfolio_metrics(
+        base_total_mv,
+        base_total_prev_mv,
+        base_total_cost,
+        base_total_sell,
+        base_total_unrl,
+        base_count,
+        base_tw_mv,
+        base_us_mv,
+    )
+    simulated_metrics = _make_portfolio_metrics(
+        sim_total_mv,
+        sim_total_prev_mv,
+        sim_total_cost,
+        sim_total_sell,
+        sim_total_unrl,
+        sim_count,
+        sim_tw_mv,
+        sim_us_mv,
+    )
+
+    holdings: List[PaperHoldingRead] = []
+    changed_holdings_count = 0
+
+    for (
+        (mkt, sym),
+        name,
+        is_etf,
+        currency,
+        cur_price,
+        prev_close,
+        fx,
+        base_eval,
+        sim_eval,
+        sym_realized,
+    ) in eval_rows:
+        base_qty = base_eval["qty"]
+        sim_qty = sim_eval["qty"]
+        delta_qty = sim_qty - base_qty
+
+        if base_qty <= EPS and sim_qty > EPS:
+            h_status: Literal["UNCHANGED", "ADDED", "REDUCED", "NEW", "CLOSED"] = "NEW"
+        elif base_qty > EPS and sim_qty <= EPS:
+            h_status = "CLOSED"
+        elif delta_qty > 1e-6:
+            h_status = "ADDED"
+        elif delta_qty < -1e-6:
+            h_status = "REDUCED"
+        elif abs(sim_eval["cost_twd"] - base_eval["cost_twd"]) > 1.0 or abs(sym_realized) > 1.0:
+            h_status = "ADDED" if sim_eval["cost_twd"] >= base_eval["cost_twd"] else "REDUCED"
+        else:
+            h_status = "UNCHANGED"
+
+        if h_status != "UNCHANGED":
+            changed_holdings_count += 1
+
+        base_weight = (base_eval["mv_twd"] / base_total_mv * 100.0) if base_total_mv > EPS else 0.0
+        sim_weight = (sim_eval["mv_twd"] / sim_total_mv * 100.0) if sim_total_mv > EPS else 0.0
+        day_chg_pct = (
+            ((cur_price - prev_close) / prev_close * 100.0) if prev_close > EPS else 0.0
+        )
+
+        delta_avg_orig = sim_eval["avg_cost_orig"] - base_eval["avg_cost_orig"]
+        delta_avg_pct = (
+            (delta_avg_orig / base_eval["avg_cost_orig"] * 100.0)
+            if base_eval["avg_cost_orig"] > EPS and sim_qty > EPS
+            else 0.0
+        )
 
         holdings.append(
             PaperHoldingRead(
@@ -402,75 +691,92 @@ def build_paper_summary(
                 name=name,
                 is_etf=is_etf,
                 currency="USD" if mkt == "US" else "TWD",
-                quantity=round(qty, 6),
-                avg_cost_orig=round(avg_cost_orig, 4),
-                avg_cost_twd=round(avg_cost_twd, 4),
-                total_cost_twd=round(cost_twd, 2),
+                status=h_status,
+                baseline_quantity=round(base_qty, 6),
+                baseline_avg_cost_orig=round(base_eval["avg_cost_orig"], 4),
+                baseline_avg_cost_twd=round(base_eval["avg_cost_twd"], 4),
+                baseline_total_cost_twd=round(base_eval["cost_twd"], 2),
+                baseline_market_value_twd=round(base_eval["mv_twd"], 2),
+                baseline_unrealized_pnl_twd=round(base_eval["unrealized_pnl_twd"], 2),
+                baseline_unrealized_return_pct=round(base_eval["unrealized_ret_pct"], 2),
+                baseline_weight_pct=round(base_weight, 2),
+                quantity=round(sim_qty, 6),
+                avg_cost_orig=round(sim_eval["avg_cost_orig"], 4),
+                avg_cost_twd=round(sim_eval["avg_cost_twd"], 4),
+                total_cost_twd=round(sim_eval["cost_twd"], 2),
                 current_price=round(cur_price, 4),
                 prev_close=round(prev_close, 4),
                 fx_rate=round(fx, 4),
-                market_value_orig=round(mv_orig, 2),
-                market_value_twd=round(mv_twd, 2),
-                est_sell_fee_twd=round(est_fee_twd, 2),
-                est_sell_tax_twd=round(est_tax_twd, 2),
-                unrealized_pnl_twd=round(unrealized, 2),
-                unrealized_return_pct=round(unrealized_ret, 2),
-                day_change_twd=round(day_chg_twd, 2),
+                market_value_orig=round(sim_eval["mv_orig"], 2),
+                market_value_twd=round(sim_eval["mv_twd"], 2),
+                est_sell_fee_twd=round(sim_eval["est_fee_twd"], 2),
+                est_sell_tax_twd=round(sim_eval["est_tax_twd"], 2),
+                unrealized_pnl_twd=round(sim_eval["unrealized_pnl_twd"], 2),
+                unrealized_return_pct=round(sim_eval["unrealized_ret_pct"], 2),
+                day_change_twd=round(sim_eval["day_chg_twd"], 2),
                 day_change_pct=round(day_chg_pct, 2),
-                weight_pct=0.0,
+                weight_pct=round(sim_weight, 2),
+                delta_quantity=round(delta_qty, 6),
+                delta_avg_cost_orig=round(delta_avg_orig, 4),
+                delta_avg_cost_pct=round(delta_avg_pct, 2),
+                delta_cost_twd=round(sim_eval["cost_twd"] - base_eval["cost_twd"], 2),
+                delta_market_value_twd=round(sim_eval["mv_twd"] - base_eval["mv_twd"], 2),
+                delta_unrealized_pnl_twd=round(
+                    sim_eval["unrealized_pnl_twd"] - base_eval["unrealized_pnl_twd"], 2
+                ),
+                delta_unrealized_return_pct=round(
+                    sim_eval["unrealized_ret_pct"] - base_eval["unrealized_ret_pct"], 2
+                ),
+                delta_weight_pct=round(sim_weight - base_weight, 2),
+                simulated_realized_pnl_twd=round(sym_realized, 2),
             )
         )
 
-    total_equity_twd = replay.cash_twd + total_mv_twd
-    net_liquidation_twd = total_equity_twd - total_est_sell_cost_twd
-    for h in holdings:
-        h.weight_pct = (
-            round((h.market_value_twd / total_equity_twd) * 100.0, 2)
-            if total_equity_twd > EPS
-            else 0.0
+    # Sort changed holdings first, then by larger of simulated/baseline market value
+    holdings.sort(
+        key=lambda h: (
+            0 if h.status != "UNCHANGED" else 1,
+            -max(h.market_value_twd, h.baseline_market_value_twd),
         )
-    holdings.sort(key=lambda x: x.market_value_twd, reverse=True)
-
-    total_pnl_twd = replay.realized_pnl_twd + total_unrealized_pnl_twd
-    total_return_pct = (
-        (total_pnl_twd / effective_principal * 100.0) if effective_principal > EPS else 0.0
     )
 
-    day_change_twd = total_mv_twd - total_prev_mv_twd
-    prev_equity_twd = replay.cash_twd + total_prev_mv_twd
-    day_change_pct = (day_change_twd / prev_equity_twd * 100.0) if prev_equity_twd > EPS else 0.0
-
-    win_rate = (
-        round((replay.win_trades / replay.closed_trades) * 100.0, 2)
-        if replay.closed_trades > 0
-        else None
+    delta_mv = simulated_metrics.total_market_value_twd - baseline_metrics.total_market_value_twd
+    delta_mv_pct = (
+        (delta_mv / baseline_metrics.total_market_value_twd * 100.0)
+        if baseline_metrics.total_market_value_twd > EPS
+        else 0.0
     )
+    delta_cost = simulated_metrics.total_cost_twd - baseline_metrics.total_cost_twd
+    delta_unrl = simulated_metrics.unrealized_pnl_twd - baseline_metrics.unrealized_pnl_twd
+    delta_unrl_ret = simulated_metrics.unrealized_return_pct - baseline_metrics.unrealized_return_pct
+    delta_day = simulated_metrics.day_change_twd - baseline_metrics.day_change_twd
+    net_cash_flow = replay.total_sell_proceeds_twd - replay.total_buy_amount_twd
+    total_pnl_impact = delta_unrl + replay.realized_pnl_twd
 
-    orders_desc = [
-        PaperOrderRead(**o) for o in reversed(replay.enriched_orders)
-    ]
+    orders_desc = [PaperOrderRead(**o) for o in reversed(replay.enriched_orders)]
 
     return PaperSummaryResponse(
-        initial_cash_twd=round(replay.net_deposited_twd, 2),
-        cash_twd=round(replay.cash_twd, 2),
         usd_twd_rate=round(usd_twd, 4),
         quotes_updated_at=updated_at,
-        total_market_value_twd=round(total_mv_twd, 2),
-        total_est_sell_cost_twd=round(total_est_sell_cost_twd, 2),
-        total_equity_twd=round(total_equity_twd, 2),
-        net_liquidation_twd=round(net_liquidation_twd, 2),
-        total_cost_twd=round(total_cost_twd, 2),
-        unrealized_pnl_twd=round(total_unrealized_pnl_twd, 2),
-        realized_pnl_twd=round(replay.realized_pnl_twd, 2),
-        total_pnl_twd=round(total_pnl_twd, 2),
-        total_return_pct=round(total_return_pct, 2),
-        day_change_twd=round(day_change_twd, 2),
-        day_change_pct=round(day_change_pct, 2),
+        baseline=baseline_metrics,
+        simulated=simulated_metrics,
+        delta_market_value_twd=round(delta_mv, 2),
+        delta_market_value_pct=round(delta_mv_pct, 2),
+        delta_cost_twd=round(delta_cost, 2),
+        delta_unrealized_pnl_twd=round(delta_unrl, 2),
+        delta_unrealized_return_pct=round(delta_unrl_ret, 2),
+        delta_day_change_twd=round(delta_day, 2),
+        total_buy_amount_twd=round(replay.total_buy_amount_twd, 2),
+        total_sell_proceeds_twd=round(replay.total_sell_proceeds_twd, 2),
+        net_cash_flow_twd=round(net_cash_flow, 2),
+        simulated_realized_pnl_twd=round(replay.realized_pnl_twd, 2),
+        total_pnl_impact_twd=round(total_pnl_impact, 2),
         total_orders_count=len(replay.enriched_orders),
+        changed_holdings_count=changed_holdings_count,
         closed_trades_count=replay.closed_trades,
         win_trades_count=replay.win_trades,
         loss_trades_count=replay.loss_trades,
-        win_rate_pct=win_rate,
+        warnings=replay.warnings,
         holdings=holdings,
         orders=orders_desc,
     )
@@ -485,14 +791,23 @@ def place_paper_order(
     state = load_paper_state(db, user_id)
     if len(state["orders"]) >= MAX_PAPER_ORDERS:
         raise PaperTradingError(
-            f"模擬交易紀錄已達上限（{MAX_PAPER_ORDERS} 筆），請先重置模擬帳戶或刪除舊紀錄"
+            f"模擬交易紀錄已達上限（{MAX_PAPER_ORDERS} 筆），請先清空模擬交易或移除舊紀錄"
         )
 
+    baseline = _load_real_baseline(db, provider, user_id)
     sym, mkt = _clean_symbol_and_market(payload.symbol, payload.market)
-    is_etf = _infer_is_etf(sym, mkt, payload.is_etf)
-    acct_cfg = resolve_paper_account_config(db, user_id, payload.account_id)
+    existing_meta = baseline.meta.get((mkt, sym))
+    is_etf = (
+        bool(payload.is_etf)
+        if payload.is_etf is not None
+        else (existing_meta[1] if existing_meta else _infer_is_etf(sym, mkt, None))
+    )
+    acct_cfg = (
+        baseline.all_acct_cfgs[payload.account_id]
+        if payload.account_id is not None and payload.account_id in baseline.all_acct_cfgs
+        else baseline.default_acct_cfg
+    )
 
-    # Fetch live quote if price or fx_rate or company name is missing
     quotes, live_fx, _ = provider.get_quotes([(sym, mkt)], force_refresh=False)
     q = quotes.get(sym)
 
@@ -512,6 +827,7 @@ def place_paper_order(
 
     name = (
         (payload.name or "").strip()
+        or (existing_meta[0] if existing_meta else "")
         or (q.company_name.strip() if q and q.company_name else "")
         or resolve_known_company_name(sym)
         or sym
@@ -539,8 +855,14 @@ def place_paper_order(
     }
 
     next_orders = list(state["orders"]) + [new_order]
-    # Validate full ledger replay before persisting
-    replay_paper_orders(float(state["initial_cash_twd"]), next_orders, state.get("cash_flows"))
+    # Validate full replay against real baseline before persisting
+    replay_paper_orders(
+        baseline.lots,
+        baseline.meta,
+        next_orders,
+        cost_basis_method=baseline.cost_basis_method,
+        strict=True,
+    )
 
     state["orders"] = next_orders
     save_paper_state(db, user_id, state)
@@ -561,50 +883,23 @@ def delete_paper_order(
     if del_idx is None:
         raise PaperTradingError("找不到該筆模擬交易紀錄")
 
+    baseline = _load_real_baseline(db, provider, user_id)
     next_orders = [o for i, o in enumerate(state["orders"]) if i != del_idx]
-    next_flows = []
-    for cf in state.get("cash_flows", []):
-        cf_idx = int(cf.get("after_order_index", 0))
-        if cf_idx > del_idx:
-            cf_idx -= 1
-        next_flows.append({**cf, "after_order_index": cf_idx})
 
     try:
-        replay_paper_orders(float(state["initial_cash_twd"]), next_orders, next_flows)
+        replay_paper_orders(
+            baseline.lots,
+            baseline.meta,
+            next_orders,
+            cost_basis_method=baseline.cost_basis_method,
+            strict=True,
+        )
     except PaperTradingError as exc:
         raise PaperTradingError(
-            f"無法撤銷此筆紀錄（會導致後續現金不足或賣超）：{exc}"
+            f"無法移除此筆模擬紀錄（會導致後續模擬賣出超過可賣股數）：{exc}"
         ) from exc
 
     state["orders"] = next_orders
-    state["cash_flows"] = next_flows
-    save_paper_state(db, user_id, state)
-    return build_paper_summary(db, provider, user_id, force_refresh=False)
-
-
-def adjust_paper_cash(
-    db: Session,
-    provider: MarketDataProvider,
-    user_id: int,
-    amount_twd: float,
-) -> PaperSummaryResponse:
-    if abs(amount_twd) <= EPS:
-        return build_paper_summary(db, provider, user_id, force_refresh=False)
-
-    state = load_paper_state(db, user_id)
-    next_flows = list(state.get("cash_flows", [])) + [
-        {
-            "after_order_index": len(state["orders"]),
-            "amount_twd": round(float(amount_twd), 2),
-        }
-    ]
-
-    try:
-        replay_paper_orders(float(state["initial_cash_twd"]), state["orders"], next_flows)
-    except PaperTradingError as exc:
-        raise PaperTradingError(f"無法調整模擬資金：{exc}") from exc
-
-    state["cash_flows"] = next_flows
     save_paper_state(db, user_id, state)
     return build_paper_summary(db, provider, user_id, force_refresh=False)
 
@@ -613,8 +908,7 @@ def reset_paper_account(
     db: Session,
     provider: MarketDataProvider,
     user_id: int,
-    initial_cash_twd: float = DEFAULT_PAPER_CASH_TWD,
 ) -> PaperSummaryResponse:
-    state = _default_state(initial_cash_twd)
+    state = _default_state()
     save_paper_state(db, user_id, state)
     return build_paper_summary(db, provider, user_id, force_refresh=False)

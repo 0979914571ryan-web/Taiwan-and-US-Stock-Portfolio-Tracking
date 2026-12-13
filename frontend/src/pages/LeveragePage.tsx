@@ -1,16 +1,19 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   Flame,
   Gauge,
   Landmark,
   Lock,
+  RefreshCw,
   RotateCcw,
   Shield,
   ShieldAlert,
   SlidersHorizontal,
+  Target,
   TrendingDown,
 } from 'lucide-react'
 import { api } from '../api/client'
@@ -37,9 +40,65 @@ const MARKET_PRESETS = [
 const SCENARIO_DROPS = [-5, -10, -15, -20, -25, -30, -40, -50]
 const TARGET_RATIOS = [120, 130, 150, 160, 166]
 
+type IndexSymbol = '^TWII' | '^GSPC' | '^SOX' | '^IXIC'
+
+const INDEX_OPTIONS: Array<{
+  symbol: IndexSymbol
+  label: string
+  shortLabel: string
+  market: 'TW' | 'US'
+  fallbackPoints: number
+  pointDrops: number[]
+}> = [
+  {
+    symbol: '^TWII',
+    label: '台灣加權指數 (TAIEX)',
+    shortLabel: '加權指數',
+    market: 'TW',
+    fallbackPoints: 23000,
+    pointDrops: [-500, -1000, -2000, -3000, -5000],
+  },
+  {
+    symbol: '^GSPC',
+    label: 'S&P 500 指數',
+    shortLabel: 'S&P 500',
+    market: 'US',
+    fallbackPoints: 6000,
+    pointDrops: [-200, -500, -1000, -1500],
+  },
+  {
+    symbol: '^SOX',
+    label: '費城半導體指數',
+    shortLabel: '費半',
+    market: 'US',
+    fallbackPoints: 5000,
+    pointDrops: [-300, -500, -1000, -1500],
+  },
+  {
+    symbol: '^IXIC',
+    label: '那斯達克指數',
+    shortLabel: 'NASDAQ',
+    market: 'US',
+    fallbackPoints: 19000,
+    pointDrops: [-500, -1000, -2000, -4000],
+  },
+]
+
+const BETA_PRESETS = [
+  { value: 0.7, label: '0.7 防禦' },
+  { value: 1.0, label: '1.0 大盤' },
+  { value: 1.2, label: '1.2 積極' },
+  { value: 1.5, label: '1.5 高波動' },
+  { value: 2.0, label: '2.0 兩倍' },
+]
+
 const isSimMode = (v: unknown): v is 'market' | 'custom' => v === 'market' || v === 'custom'
+const isIndexSymbol = (v: unknown): v is IndexSymbol =>
+  v === '^TWII' || v === '^GSPC' || v === '^SOX' || v === '^IXIC'
 const isMarketShockPct = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= -50 && v <= 0
+const isPortfolioBeta = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0.2 && v <= 3.0
 const isCustomShocks = (v: unknown): v is Record<string, number> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   return Object.entries(v as Record<string, unknown>).every(
@@ -103,11 +162,24 @@ export const LeveragePage: React.FC = () => {
     'market',
     isSimMode
   )
+  const [indexSymbol, setIndexSymbol] = useChartPreference<IndexSymbol>(
+    'leverage_index_symbol',
+    '^TWII',
+    isIndexSymbol
+  )
   const [marketShockPct, setMarketShockPct] = useChartPreference<number>(
     'leverage_market_shock_pct',
     -15,
     isMarketShockPct
   )
+  const [portfolioBeta, setPortfolioBeta] = useChartPreference<number>(
+    'leverage_portfolio_beta',
+    1.0,
+    isPortfolioBeta
+  )
+  const [customBasePointsStr, setCustomBasePointsStr] = useState<string>('')
+  const [targetPointsInput, setTargetPointsInput] = useState<string>('')
+  const [editingTargetPoints, setEditingTargetPoints] = useState<boolean>(false)
   const [customShocks, setCustomShocks] = useChartPreference<Record<string, number>>(
     'leverage_custom_shocks',
     {},
@@ -140,6 +212,65 @@ export const LeveragePage: React.FC = () => {
     queryKey: ['default-account'],
     queryFn: () => api.getDefaultAccount(),
   })
+
+  const indexMeta = useMemo(
+    () => INDEX_OPTIONS.find((opt) => opt.symbol === indexSymbol) ?? INDEX_OPTIONS[0],
+    [indexSymbol]
+  )
+
+  const {
+    data: indexQuote,
+    isFetching: indexQuoteFetching,
+    refetch: refetchIndexQuote,
+  } = useQuery({
+    queryKey: ['index-quote', indexSymbol],
+    queryFn: () => api.getQuote(indexSymbol, indexMeta.market),
+    staleTime: 60 * 1000,
+    retry: 1,
+  })
+
+  const { data: benchmarkBetaData } = useQuery({
+    queryKey: ['leverage-beta', indexSymbol],
+    queryFn: () => api.getBenchmark(indexSymbol, '1Y', true),
+    staleTime: 5 * 60 * 1000,
+    retry: 0,
+  })
+
+  const historicalBeta = useMemo(() => {
+    const b = benchmarkBetaData?.beta
+    if (typeof b === 'number' && Number.isFinite(b) && b >= 0.2 && b <= 3.0) {
+      return Number(b.toFixed(2))
+    }
+    return null
+  }, [benchmarkBetaData?.beta])
+
+  const liveIndexPoints =
+    indexQuote?.price && indexQuote.price > 0 ? indexQuote.price : indexMeta.fallbackPoints
+  const parsedCustomBase = Number(customBasePointsStr)
+  const baseIndexPoints =
+    customBasePointsStr.trim() !== '' && Number.isFinite(parsedCustomBase) && parsedCustomBase > 0
+      ? parsedCustomBase
+      : liveIndexPoints
+  const isUsingLiveIndex =
+    customBasePointsStr.trim() === '' && Boolean(indexQuote?.price && indexQuote.price > 0)
+
+  const simIndexPoints = Math.max(0, Math.round(baseIndexPoints * (1 + marketShockPct / 100)))
+  const simIndexDeltaPts = simIndexPoints - Math.round(baseIndexPoints)
+  const effectiveStockShockPct = Math.max(-95, Number((marketShockPct * portfolioBeta).toFixed(2)))
+
+  useEffect(() => {
+    if (!editingTargetPoints) {
+      setTargetPointsInput(String(simIndexPoints))
+    }
+  }, [simIndexPoints, editingTargetPoints])
+
+  const applyTargetIndexPoints = (rawPts: number) => {
+    if (!Number.isFinite(rawPts) || baseIndexPoints <= 0) return
+    const clampedPts = Math.max(0, Math.min(baseIndexPoints, rawPts))
+    const pct = ((clampedPts - baseIndexPoints) / baseIndexPoints) * 100
+    const clampedPct = Math.max(-50, Math.min(0, pct))
+    setMarketShockPct(Math.round(clampedPct * 100) / 100)
+  }
 
   const fx = summary?.usd_twd_rate ?? 32.0
   const fmt = (v: number, showSign = false) => formatVal(v, fx, showSign)
@@ -209,7 +340,7 @@ export const LeveragePage: React.FC = () => {
   }, [leverageHoldings])
 
   const getShockForSymbol = (sym: string): number => {
-    if (simMode === 'market') return marketShockPct
+    if (simMode === 'market') return effectiveStockShockPct
     return customShocks[sym] ?? 0
   }
 
@@ -277,9 +408,44 @@ export const LeveragePage: React.FC = () => {
       pledgeCashNeeded,
       pledgeCollNeeded,
     }
-  }, [summary, simMode, marketShockPct, customShocks, targetRatio])
+  }, [summary, simMode, effectiveStockShockPct, customShocks, targetRatio])
 
-  // Scenario Matrix (-5% to -30%)
+  // Reverse Index Point Thresholds: at what index points (given current Beta) does margin/pledge hit 130% or alertThreshold?
+  const indexDefenseLevels = useMemo(() => {
+    if (!summary || baseIndexPoints <= 0 || portfolioBeta <= 0) return null
+    const risk = summary.risk
+    const computeLevel = (bufferPct: number | null) => {
+      if (bufferPct === null) return null
+      // Holdings can drop bufferPct% before hitting threshold; with Beta, index drop = -bufferPct / beta
+      const indexDropPct = -(bufferPct / portfolioBeta)
+      const triggerPoints = Math.max(0, Math.round(baseIndexPoints * (1 + indexDropPct / 100)))
+      const deltaPoints = triggerPoints - Math.round(baseIndexPoints)
+      return {
+        indexDropPct,
+        triggerPoints,
+        deltaPoints,
+        alreadyTriggered: bufferPct <= 0,
+      }
+    }
+
+    // Buffer to alertThreshold (e.g. 150%) for margin
+    const marginAlertBufferPct =
+      risk.total_margin_loan_twd > 0 &&
+      risk.margin_holdings_mv_twd + risk.collateral_effective_mv_twd > 0
+        ? (1 -
+            (risk.total_margin_loan_twd * (alertThreshold / 100)) /
+              (risk.margin_holdings_mv_twd + risk.collateral_effective_mv_twd)) *
+          100
+        : null
+
+    return {
+      marginCall130: computeLevel(risk.margin_buffer_to_130_pct),
+      marginAlert: computeLevel(marginAlertBufferPct),
+      pledgeCall130: computeLevel(risk.pledge_buffer_to_130_pct),
+    }
+  }, [summary, baseIndexPoints, portfolioBeta, alertThreshold])
+
+  // Scenario Matrix (-5% to -50% index drop, scaled by portfolioBeta)
   const scenarioRows = useMemo(() => {
     if (!summary) return []
     const risk = summary.risk
@@ -289,12 +455,15 @@ export const LeveragePage: React.FC = () => {
     const pledgeLoan = risk.total_pledge_loan_twd
 
     return SCENARIO_DROPS.map((drop) => {
-      const factor = 1 + drop / 100
+      const effectiveDrop = Math.max(-95, drop * portfolioBeta)
+      const factor = Math.max(0, 1 + effectiveDrop / 100)
+      const indexPts = Math.max(0, Math.round(baseIndexPoints * (1 + drop / 100)))
+      const indexDeltaPts = indexPts - Math.round(baseIndexPoints)
       const mNum = baseMarginNum * factor
       const pNum = basePledgeNum * factor
       const mRatio = marginLoan > 0 ? floorPct2((mNum / marginLoan) * 100) : null
       const pRatio = pledgeLoan > 0 ? floorPct2((pNum / pledgeLoan) * 100) : null
-      const lossTwd = summary.total_market_value_twd * (drop / 100)
+      const lossTwd = summary.total_market_value_twd * (effectiveDrop / 100)
       const cashTo130 =
         (marginLoan > 0 ? Math.max(0, marginLoan - mNum / 1.3) : 0) +
         (pledgeLoan > 0 ? Math.max(0, pledgeLoan - pNum / 1.3) : 0)
@@ -309,6 +478,9 @@ export const LeveragePage: React.FC = () => {
             : pRatio
       return {
         drop,
+        effectiveDrop,
+        indexPts,
+        indexDeltaPts,
         mRatio,
         pRatio,
         lossTwd,
@@ -317,7 +489,7 @@ export const LeveragePage: React.FC = () => {
         worstRatio,
       }
     })
-  }, [summary])
+  }, [summary, portfolioBeta, baseIndexPoints])
 
   // Single-stock stress threshold: if ONLY this stock drops, at what price does overall margin ratio hit 130%?
   const singleStockCallThresholds = useMemo(() => {
@@ -526,7 +698,7 @@ export const LeveragePage: React.FC = () => {
                   simMode === 'market' ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                全市場同步跌幅
+                大盤點數 × Beta 模擬
               </button>
               <button
                 type="button"
@@ -542,10 +714,12 @@ export const LeveragePage: React.FC = () => {
               type="button"
               onClick={() => {
                 setMarketShockPct(0)
+                setPortfolioBeta(1.0)
+                setCustomBasePointsStr('')
                 setCustomShocks({})
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-800"
-              title="重設模擬跌幅"
+              title="重設模擬跌幅與 Beta"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               重設
@@ -563,44 +737,309 @@ export const LeveragePage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-5">
-            {/* Controls: Market-wide slider OR Per-symbol custom sliders */}
+            {/* Controls: Market Index Points + Beta OR Per-symbol custom sliders */}
             {simMode === 'market' ? (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    <TrendingDown className="h-4 w-4 text-red-500" />
-                    假設所有持股同步下跌幅度
-                  </span>
-                  <span className={`text-lg font-bold tabular-nums ${marketShockPct < 0 ? pnlText(marketShockPct) : 'text-slate-400'}`}>
-                    {marketShockPct === 0 ? '0%' : `${marketShockPct}%`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-50}
-                  max={0}
-                  step={1}
-                  value={marketShockPct}
-                  onChange={(e) => setMarketShockPct(Number(e.target.value))}
-                  aria-label="模擬市場下跌幅度"
-                  className="w-full accent-red-500 cursor-pointer"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {MARKET_PRESETS.map((p) => (
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-4 space-y-4">
+                {/* Top bar: Index selector + live base index points */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 mr-1">
+                      參考大盤：
+                    </span>
+                    {INDEX_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.symbol}
+                        type="button"
+                        onClick={() => {
+                          setIndexSymbol(opt.symbol)
+                          setCustomBasePointsStr('')
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                          indexSymbol === opt.symbol
+                            ? 'border-blue-500 bg-blue-600 text-white'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-blue-400'
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400">基準點數：</span>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      value={
+                        customBasePointsStr !== ''
+                          ? customBasePointsStr
+                          : String(Math.round(liveIndexPoints))
+                      }
+                      onChange={(e) => setCustomBasePointsStr(e.target.value)}
+                      aria-label="目前大盤基準點數"
+                      className="w-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-right font-bold focus:border-blue-500 focus:outline-none"
+                    />
+                    <span className="text-[11px] text-slate-400">
+                      {isUsingLiveIndex ? '即時' : customBasePointsStr !== '' ? '自訂' : '預估'}
+                    </span>
                     <button
-                      key={p.pct}
                       type="button"
-                      onClick={() => setMarketShockPct(p.pct)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                        marketShockPct === p.pct
-                          ? 'border-red-500 bg-red-500 text-white'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-red-400'
-                      }`}
+                      onClick={() => {
+                        setCustomBasePointsStr('')
+                        void refetchIndexQuote()
+                      }}
+                      title="刷新即時大盤點數"
+                      className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 text-slate-500 hover:text-blue-600 hover:border-blue-400 transition"
                     >
-                      {p.label}
+                      <RefreshCw className={`h-3.5 w-3.5 ${indexQuoteFetching ? 'animate-spin' : ''}`} />
                     </button>
-                  ))}
+                  </div>
                 </div>
+
+                {/* Two-Column Controls: Left Index Points & Drop % | Right Portfolio Beta */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Index Points & Drop % */}
+                  <div className="lg:col-span-7 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                        <TrendingDown className="h-4 w-4 text-red-500" />
+                        模擬{indexMeta.shortLabel}跌至
+                      </span>
+                      <div className="flex items-center gap-2 tabular-nums">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            step="10"
+                            min="0"
+                            max={Math.round(baseIndexPoints)}
+                            value={targetPointsInput}
+                            onFocus={() => setEditingTargetPoints(true)}
+                            onBlur={() => {
+                              setEditingTargetPoints(false)
+                              const n = Number(targetPointsInput)
+                              if (Number.isFinite(n) && n >= 0) {
+                                applyTargetIndexPoints(n)
+                              } else {
+                                setTargetPointsInput(String(simIndexPoints))
+                              }
+                            }}
+                            onChange={(e) => {
+                              setTargetPointsInput(e.target.value)
+                              const n = Number(e.target.value)
+                              if (e.target.value.trim() !== '' && Number.isFinite(n) && n >= 0) {
+                                applyTargetIndexPoints(n)
+                              }
+                            }}
+                            aria-label="模擬目標大盤點數"
+                            className="w-28 rounded-lg border border-red-400/60 bg-white dark:bg-slate-900 px-2.5 py-1 text-right text-sm font-extrabold text-slate-900 dark:text-slate-100 focus:border-red-500 focus:outline-none"
+                          />
+                          <span className="text-xs font-semibold text-slate-500">點</span>
+                        </div>
+                        <span
+                          className={`text-sm font-bold ${
+                            marketShockPct < 0 ? pnlText(marketShockPct) : 'text-slate-400'
+                          }`}
+                        >
+                          ({simIndexDeltaPts === 0 ? '0 點' : `${formatNumber(simIndexDeltaPts, 0)} 點`} /{' '}
+                          {marketShockPct === 0 ? '0%' : `${marketShockPct.toFixed(1)}%`})
+                        </span>
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={-50}
+                      max={0}
+                      step={0.5}
+                      value={marketShockPct}
+                      onChange={(e) => setMarketShockPct(Number(e.target.value))}
+                      aria-label="模擬大盤下跌幅度"
+                      className="w-full accent-red-500 cursor-pointer"
+                    />
+
+                    {/* Point-drop quick pills + % presets */}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">快選點數：</span>
+                        {indexMeta.pointDrops.map((pts) => {
+                          const target = Math.max(0, Math.round(baseIndexPoints + pts))
+                          const isActive = Math.abs(simIndexPoints - target) <= 5
+                          return (
+                            <button
+                              key={pts}
+                              type="button"
+                              onClick={() => applyTargetIndexPoints(target)}
+                              className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium tabular-nums transition ${
+                                isActive
+                                  ? 'border-red-500 bg-red-500 text-white'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-red-400'
+                              }`}
+                            >
+                              {formatNumber(pts, 0)}點 ({formatNumber(target, 0)})
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-slate-400">快選跌幅：</span>
+                        {MARKET_PRESETS.map((p) => (
+                          <button
+                            key={p.pct}
+                            type="button"
+                            onClick={() => setMarketShockPct(p.pct)}
+                            className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition ${
+                              Math.abs(marketShockPct - p.pct) < 0.05
+                                ? 'border-red-500 bg-red-500 text-white'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-red-400'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Portfolio Beta Control */}
+                  <div className="lg:col-span-5 rounded-xl border border-indigo-500/20 bg-white dark:bg-[#131C31] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        <Activity className="h-4 w-4 text-indigo-500" />
+                        投組 Beta (β) 敏感度
+                      </span>
+                      <div className="flex items-center gap-1 tabular-nums">
+                        <span className="text-xs text-slate-400">β =</span>
+                        <input
+                          type="number"
+                          step="0.05"
+                          min="0.2"
+                          max="3.0"
+                          value={portfolioBeta}
+                          onChange={(e) => {
+                            const v = Number(e.target.value)
+                            if (Number.isFinite(v) && v >= 0.2 && v <= 3.0) {
+                              setPortfolioBeta(Number(v.toFixed(2)))
+                            }
+                          }}
+                          aria-label="投組 Beta 值"
+                          className="w-16 rounded-lg border border-indigo-400/50 bg-slate-50 dark:bg-slate-900 px-2 py-0.5 text-right text-sm font-extrabold text-indigo-600 dark:text-indigo-400 focus:border-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={3.0}
+                      step={0.05}
+                      value={portfolioBeta}
+                      onChange={(e) => setPortfolioBeta(Number(e.target.value))}
+                      aria-label="調整投組 Beta 值"
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+
+                    <div className="flex flex-wrap gap-1">
+                      {BETA_PRESETS.map((bp) => (
+                        <button
+                          key={bp.value}
+                          type="button"
+                          onClick={() => setPortfolioBeta(bp.value)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                            Math.abs(portfolioBeta - bp.value) < 0.01
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                          }`}
+                        >
+                          {bp.label}
+                        </button>
+                      ))}
+                      {historicalBeta !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setPortfolioBeta(historicalBeta)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                            Math.abs(portfolioBeta - historicalBeta) < 0.01
+                              ? 'border-emerald-500 bg-emerald-600 text-white'
+                              : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                          }`}
+                          title="依您近一年投組績效與此大盤計算的實際歷史 Beta 值"
+                        >
+                          套用我的 1Y 歷史 β ({historicalBeta.toFixed(2)})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg bg-indigo-500/[0.06] dark:bg-indigo-500/10 px-2.5 py-2 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                      大盤{' '}
+                      <strong className={pnlText(marketShockPct)}>
+                        {marketShockPct.toFixed(1)}%
+                      </strong>{' '}
+                      × β{' '}
+                      <strong className="text-indigo-600 dark:text-indigo-400">
+                        {portfolioBeta.toFixed(2)}
+                      </strong>{' '}
+                      ＝ 持股預估跌幅{' '}
+                      <strong className={`text-xs ${pnlText(effectiveStockShockPct)}`}>
+                        {effectiveStockShockPct.toFixed(2)}%
+                      </strong>
+                      {marketShockPct * portfolioBeta < -95 && (
+                        <span className="ml-1 text-[10px] text-amber-600 dark:text-amber-400">
+                          (已封頂 -95%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Reverse Index Call Thresholds (大盤追繳防線點位) */}
+                {indexDefenseLevels &&
+                  (indexDefenseLevels.marginCall130 || indexDefenseLevels.pledgeCall130) && (
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.05] dark:bg-amber-500/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+                        <span className="font-bold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
+                          <Target className="h-3.5 w-3.5" />
+                          依 β = {portfolioBeta.toFixed(2)} 推算大盤防線：
+                        </span>
+                        {indexDefenseLevels.marginCall130 && (
+                          <span className="text-slate-700 dark:text-slate-200">
+                            融資 130% 追繳線約{' '}
+                            <strong className="text-red-600 dark:text-red-400">
+                              {formatNumber(indexDefenseLevels.marginCall130.triggerPoints, 0)} 點
+                            </strong>{' '}
+                            <span className="text-[11px] text-slate-500">
+                              ({formatNumber(indexDefenseLevels.marginCall130.deltaPoints, 0)} 點 /{' '}
+                              {indexDefenseLevels.marginCall130.indexDropPct.toFixed(1)}%)
+                            </span>
+                          </span>
+                        )}
+                        {indexDefenseLevels.pledgeCall130 && (
+                          <span className="text-slate-700 dark:text-slate-200">
+                            質押 130% 追繳線約{' '}
+                            <strong className="text-purple-600 dark:text-purple-400">
+                              {formatNumber(indexDefenseLevels.pledgeCall130.triggerPoints, 0)} 點
+                            </strong>{' '}
+                            <span className="text-[11px] text-slate-500">
+                              ({formatNumber(indexDefenseLevels.pledgeCall130.deltaPoints, 0)} 點 /{' '}
+                              {indexDefenseLevels.pledgeCall130.indexDropPct.toFixed(1)}%)
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      {indexDefenseLevels.marginCall130 &&
+                        !indexDefenseLevels.marginCall130.alreadyTriggered && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              applyTargetIndexPoints(indexDefenseLevels.marginCall130!.triggerPoints)
+                            }
+                            className="shrink-0 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition"
+                          >
+                            一鍵模擬追繳點位
+                          </button>
+                        )}
+                    </div>
+                  )}
               </div>
             ) : (
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 p-4 space-y-3">
@@ -609,6 +1048,18 @@ export const LeveragePage: React.FC = () => {
                     <SlidersHorizontal className="h-4 w-4 text-blue-500" />
                     針對各槓桿相關標的個別調整模擬漲跌幅（例如模擬單一重倉股連續跌停）
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shockVal = Math.max(-50, Math.min(20, Math.round(effectiveStockShockPct)))
+                      const next: Record<string, number> = {}
+                      for (const s of leverageSymbols) next[s.symbol] = shockVal
+                      setCustomShocks(next)
+                    }}
+                    className="rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 transition"
+                  >
+                    套用目前大盤 × β ({effectiveStockShockPct.toFixed(1)}%) 到全部
+                  </button>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {leverageSymbols.map((s) => {
@@ -891,13 +1342,22 @@ export const LeveragePage: React.FC = () => {
       {/* Scenario Matrix Table */}
       {hasAnyLeverage && (
         <div className="card p-3.5 sm:p-5 space-y-3">
-          <h2 className="text-base font-bold">大盤同步跌幅情境速查表</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">
+                {indexMeta.shortLabel}點數與 Beta 跌幅情境速查表
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                以基準 {formatNumber(Math.round(baseIndexPoints), 0)} 點、投組 β = {portfolioBeta.toFixed(2)} 換算（點擊任一列即可帶入上方模擬）
+              </p>
+            </div>
+          </div>
 
           {/* Mobile Card List */}
           <div className="md:hidden space-y-2 tabular-nums">
             {scenarioRows.map((r) => {
               const st = ratioStatus(r.worstRatio, alertThreshold)
-              const active = simMode === 'market' && marketShockPct === r.drop
+              const active = simMode === 'market' && Math.abs(marketShockPct - r.drop) < 0.05
               return (
                 <button
                   key={r.drop}
@@ -913,9 +1373,12 @@ export const LeveragePage: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className={`text-sm font-extrabold ${pnlText(r.drop)}`}>
-                        大盤 {r.drop}%
+                        {formatNumber(r.indexPts, 0)} 點 ({r.drop}%)
+                      </span>
+                      <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold">
+                        持股 {r.effectiveDrop.toFixed(1)}%
                       </span>
                       <span className={`text-xs font-semibold ${pnlText(r.lossTwd)}`}>
                         {fmt(r.lossTwd, true)}
@@ -961,7 +1424,8 @@ export const LeveragePage: React.FC = () => {
             <table className="w-full text-xs sm:text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/80 text-xs text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-3 py-2.5 text-left font-medium">假設跌幅</th>
+                  <th className="px-3 py-2.5 text-left font-medium">{indexMeta.shortLabel}模擬點數</th>
+                  <th className="px-3 py-2.5 text-right font-medium">持股預估 (×β)</th>
                   <th className="px-3 py-2.5 text-right font-medium">模擬融資維持率</th>
                   <th className="px-3 py-2.5 text-right font-medium">模擬質押維持率</th>
                   <th className="px-3 py-2.5 text-right font-medium">預估帳面虧損</th>
@@ -981,12 +1445,22 @@ export const LeveragePage: React.FC = () => {
                         setMarketShockPct(r.drop)
                       }}
                       className={`cursor-pointer transition-colors ${
-                        simMode === 'market' && marketShockPct === r.drop
+                        simMode === 'market' && Math.abs(marketShockPct - r.drop) < 0.05
                           ? 'bg-blue-500/[0.08]'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
-                      <td className={`px-3 py-2.5 font-semibold ${pnlText(r.drop)}`}>{r.drop}%</td>
+                      <td className="px-3 py-2.5">
+                        <span className="font-bold text-slate-900 dark:text-slate-100">
+                          {formatNumber(r.indexPts, 0)} 點
+                        </span>
+                        <span className={`ml-1.5 text-xs font-semibold ${pnlText(r.drop)}`}>
+                          ({r.drop}% / {formatNumber(r.indexDeltaPts, 0)})
+                        </span>
+                      </td>
+                      <td className={`px-3 py-2.5 text-right font-semibold ${pnlText(r.effectiveDrop)}`}>
+                        {r.effectiveDrop.toFixed(1)}%
+                      </td>
                       <td className={`px-3 py-2.5 text-right font-bold ${ratioStatus(r.mRatio, alertThreshold).textClass}`}>
                         {r.mRatio !== null ? `${r.mRatio.toFixed(2)}%` : '—'}
                       </td>
