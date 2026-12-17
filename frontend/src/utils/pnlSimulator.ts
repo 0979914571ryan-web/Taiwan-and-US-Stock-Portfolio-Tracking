@@ -437,11 +437,8 @@ export function simulatePortfolio(params: {
     const simUnrealized = simMvTwd - simSellCostTwd - h.total_cost_twd - marginInterest
     const pnlDeltaTwd = simUnrealized - h.unrealized_pnl_twd
 
-    const retBaseTwd =
-      h.position_type === 'MARGIN' && h.total_cost_twd - h.margin_loan_twd > EPS
-        ? h.total_cost_twd - h.margin_loan_twd
-        : h.total_cost_twd
-    const simReturnPct = retBaseTwd > EPS ? (simUnrealized / retBaseTwd) * 100 : 0
+    const simReturnPct =
+      h.total_cost_twd > EPS ? (simUnrealized / h.total_cost_twd) * 100 : 0
 
     simTotalMvTwd += simMvTwd
     simUnrealizedPnlTwd += simUnrealized

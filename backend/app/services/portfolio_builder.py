@@ -348,14 +348,9 @@ def build_portfolio_summary(
         margin_accrued_int = accrued_int if pos_type == "MARGIN" else 0.0
         # Net realizable unrealized P&L (mainstream TW broker standard):
         # - Cash: MV - est. sell fee - est. sell tax - buy cost (incl. buy fee)
-        # - Margin: additionally deduct accrued margin interest; ROI denominator is self-funded equity
+        # - Margin: additionally deduct accrued margin interest; ROI denominator uses total buy cost (consistent with cash)
         unrealized_pnl = mv_twd - est_sell_cost_twd - cost_twd - margin_accrued_int
-        ret_base_twd = (
-            (cost_twd - margin_loan)
-            if (pos_type == "MARGIN" and (cost_twd - margin_loan) > EPS)
-            else cost_twd
-        )
-        unrealized_ret = (unrealized_pnl / ret_base_twd * 100.0) if ret_base_twd > EPS else 0.0
+        unrealized_ret = (unrealized_pnl / cost_twd * 100.0) if cost_twd > EPS else 0.0
 
         total_mv_twd += mv_twd
         total_prev_mv_twd += prev_mv_twd

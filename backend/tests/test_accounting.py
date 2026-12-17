@@ -347,8 +347,8 @@ def test_unrealized_pnl_deducts_estimated_sell_fee_and_tax():
     assert hm.accrued_interest_twd > 0.0
     expected_margin_unreal = 110000.0 - hm.est_sell_fee_twd - hm.est_sell_tax_twd - 100085.0 - hm.accrued_interest_twd
     assert hm.unrealized_pnl_twd == pytest.approx(expected_margin_unreal)
-    # Margin ROI denominator is self-funded equity (100,085 - 60,000 = 40,085)
-    assert hm.unrealized_return_pct == pytest.approx(expected_margin_unreal / 40085.0 * 100.0, abs=0.01)
+    # Margin ROI denominator uses total buy cost (100,085), consistent with cash holdings
+    assert hm.unrealized_return_pct == pytest.approx(expected_margin_unreal / 100085.0 * 100.0, abs=0.01)
     assert margin_summary.unrealized_pnl_twd == pytest.approx(expected_margin_unreal)
     # Total P&L excl div equals unrealized P&L (realized=0, pledge_int=0) -> no double deduction of margin interest
     assert margin_summary.total_pnl_excl_div_twd == pytest.approx(expected_margin_unreal)

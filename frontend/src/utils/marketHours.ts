@@ -111,14 +111,8 @@ export function getNativeUnrealizedPnl(holding: HoldingItem): number {
 }
 
 export function getNativeUnrealizedReturn(holding: HoldingItem, pnl: number): number {
-  const fxRate = holding.fx_rate > 0 ? holding.fx_rate : 1
   const costOrig = holding.lots.reduce((sum, lot) => sum + lot.remaining_cost_orig, 0)
-  const investedOrig =
-    costOrig -
-    (holding.position_type === 'MARGIN'
-      ? holding.margin_loan_twd / (holding.currency === 'USD' ? fxRate : 1)
-      : 0)
-  return investedOrig > 0 ? (pnl / investedOrig) * 100 : 0
+  return costOrig > 0 ? (pnl / costOrig) * 100 : 0
 }
 
 /**

@@ -49,11 +49,8 @@ export const LotBreakdownModal: React.FC<LotBreakdownModalProps> = ({
     nativeSellFee -
     nativeSellTax -
     (holding.position_type === 'MARGIN' ? nativeInterest : 0)
-  const nativeInvested =
-    totalCostOrig -
-    (holding.position_type === 'MARGIN' ? holding.margin_loan_twd / origDivisor : 0)
   const nativeReturnPct =
-    nativeInvested > 0 ? (nativeUnrealizedPnl / nativeInvested) * 100 : 0
+    totalCostOrig > 0 ? (nativeUnrealizedPnl / totalCostOrig) * 100 : 0
   const displayCurrencyLabel = nativeCurrency ? holding.currency : displayCurrency
   const formatHoldingValue = (twdValue: number, nativeValue: number) =>
     nativeCurrency
