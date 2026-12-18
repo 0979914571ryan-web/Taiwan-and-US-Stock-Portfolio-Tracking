@@ -1685,5 +1685,77 @@ def test_paper_trading_full_lifecycle_and_isolation(client: TestClient):
     assert sr["holdings"][0]["quantity"] == 1000.0
 
 
+def test_viewer_can_edit_own_account_but_readonly_for_others(client: TestClient):
+    # 1. Setup admin user
+    r_admin = client.post("/api/auth/setup", json={"username": "admin_vtest", "password": "password123"})
+    assert r_admin.status_code == 201
+    admin_id = r_admin.json()["user_id"]
+    admin_headers = {"Authorization": f"Bearer {r_admin.json()['access_token']}"}
+
+    # 2. Admin creates a viewer user
+    r_create = client.post(
+        "/api/admin/users",
+        json={"username": "viewer_self_edit", "password": "password123", "is_admin": False, "is_viewer": True},
+        headers=admin_headers,
+    )
+    assert r_create.status_code == 201, r_create.text
+    viewer_id = r_create.json()["id"]
+
+    # 3. Viewer logs in
+    r_login = client.post("/api/auth/login", json={"username": "viewer_self_edit", "password": "password123"})
+    assert r_login.status_code == 200
+    assert r_login.json()["is_viewer"] is True
+    viewer_headers = {"Authorization": f"Bearer {r_login.json()['access_token']}"}
+
+    # 4. Viewer CAN create/edit/delete on their OWN account (both without header and with X-Act-As-User-Id == self)
+    r_own_acct = client.post(
+        "/api/accounts",
+        json={"name": "檢視者自己的證券戶", "account_type": "TW_BROKER"},
+        headers=viewer_headers,
+    )
+    assert r_own_acct.status_code == 201, r_own_acct.text
+    own_acct_id = r_own_acct.json()["id"]
+
+    r_own_upd = client.put(
+        f"/api/accounts/{own_acct_id}",
+        json={"name": "檢視者修改後證券戶"},
+        headers={**viewer_headers, "X-Act-As-User-Id": str(viewer_id)},
+    )
+    assert r_own_upd.status_code == 200, r_own_upd.text
+    assert r_own_upd.json()["name"] == "檢視者修改後證券戶"
+
+    r_own_tx = client.post(
+        "/api/transactions",
+        json={
+            "account_id": own_acct_id,
+            "trade_date": "2025-05-02",
+            "tx_type": "BUY",
+            "market": "TW",
+            "symbol": "2330",
+            "quantity": 100,
+            "price": 900,
+        },
+        headers=viewer_headers,
+    )
+    assert r_own_tx.status_code == 201, r_own_tx.text
+
+    # 5. Viewer CAN read another user's data via X-Act-As-User-Id
+    act_as_admin = {**viewer_headers, "X-Act-As-User-Id": str(admin_id)}
+    r_other_get = client.get("/api/accounts", headers=act_as_admin)
+    assert r_other_get.status_code == 200
+
+    # 6. Viewer is BLOCKED (403) from mutating another user's data
+    r_other_post = client.post(
+        "/api/accounts",
+        json={"name": "嘗試修改管理員帳戶", "account_type": "TW_BROKER"},
+        headers=act_as_admin,
+    )
+    assert r_other_post.status_code == 403
+
+    # 7. Viewer still cannot access admin-only endpoints
+    assert client.get("/api/admin/overview", headers=viewer_headers).status_code == 403
+
+
+
 
 

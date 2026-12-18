@@ -722,7 +722,7 @@ export const AdminPage: React.FC = () => {
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                 >
                   <option value="USER">一般用戶（僅管理自己的資料）</option>
-                  <option value="VIEWER">檢視者（可檢視所有用戶資料，唯讀不可修改）</option>
+                  <option value="VIEWER">檢視者（可編輯自己資料，檢視他人唯讀）</option>
                   <option value="ADMIN">管理員（完整管理員後台與切換編輯權限）</option>
                 </select>
               </div>

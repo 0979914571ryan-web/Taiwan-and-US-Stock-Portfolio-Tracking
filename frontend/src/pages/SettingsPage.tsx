@@ -1839,7 +1839,7 @@ export const SettingsPage: React.FC = () => {
                   </span>
                 ) : status?.is_viewer ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                    檢視者（唯讀）
+                    檢視者（本人可編輯・他人唯讀）
                   </span>
                 ) : (
                   <span className="inline-flex items-center rounded-full bg-slate-200 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold">
@@ -1867,8 +1867,8 @@ export const SettingsPage: React.FC = () => {
 
             {actingUser && (
               <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-2.5 text-xs text-indigo-700 dark:text-indigo-300">
-                您目前正以管理員身份切換檢視用戶 <strong>{actingUser.username}</strong>{' '}
-                的資料；右側「修改登入密碼」表單僅會變更管理員本人（{status?.username}）的密碼。
+                您目前正以{status?.is_admin ? '管理員' : '檢視者'}身份切換檢視用戶 <strong>{actingUser.username}</strong>{' '}
+                的資料；右側「修改登入密碼」表單僅會變更本人（{status?.username}）的密碼。
               </div>
             )}
           </div>

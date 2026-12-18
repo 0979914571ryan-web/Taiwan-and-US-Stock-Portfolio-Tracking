@@ -20,8 +20,8 @@ function cleanDividendNote(note?: string | null): string {
 
 export const TransactionsPage: React.FC = () => {
   const queryClient = useQueryClient()
-  const { status } = useAuth()
-  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
+  const { status, actingUser } = useAuth()
+  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin && Boolean(actingUser)
   const { pnlText, refetchIntervalMs } = usePreferences()
   const [subTab, setSubTab] = useState<'transactions' | 'dividends'>('transactions')
   const [typeFilter, setTypeFilter] = useState<string>('')

@@ -117,8 +117,8 @@ export const PaperTradingPanel: React.FC<PaperTradingPanelProps> = ({
   onInspectHoldingInCalc,
 }) => {
   const queryClient = useQueryClient()
-  const { status } = useAuth()
-  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
+  const { status, actingUser } = useAuth()
+  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin && Boolean(actingUser)
   const { theme } = useTheme()
   const { pnlText, pnlBadge, upColorHex, refetchIntervalMs } = usePreferences()
 

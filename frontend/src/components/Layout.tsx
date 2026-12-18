@@ -330,7 +330,7 @@ export const Layout: React.FC = () => {
         </header>
 
         {/* Admin Impersonation / Viewer Read-Only Banner */}
-        {(isAdmin && actingUser) || isViewer ? (
+        {(isAdmin || isViewer) && actingUser ? (
           <div
             className={`border-b px-4 lg:px-8 py-2.5 ${
               isViewer
@@ -349,39 +349,30 @@ export const Layout: React.FC = () => {
                 <Eye className="h-4 w-4 shrink-0" />
                 {isViewer ? (
                   <span>
-                    檢視者唯讀模式（不可修改）：
-                    {actingUser ? (
-                      <>
-                        目前檢視用戶{' '}
-                        <strong className="font-bold underline decoration-sky-400/60">
-                          {actingUser.username}
-                        </strong>
-                      </>
-                    ) : (
-                      '請從側邊欄或上方選單選擇任一用戶檢視資料'
-                    )}
+                    檢視者唯讀模式（不可修改他人資料）：目前檢視用戶{' '}
+                    <strong className="font-bold underline decoration-sky-400/60">
+                      {actingUser.username}
+                    </strong>
                   </span>
                 ) : (
                   <span>
                     管理員切換檢視中：目前頁面資料屬於用戶{' '}
                     <strong className="font-bold underline decoration-indigo-400/60">
-                      {actingUser?.username}
+                      {actingUser.username}
                     </strong>
                   </span>
                 )}
               </div>
-              {actingUser && (
-                <button
-                  type="button"
-                  onClick={() => switchToUser(null)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold text-white transition shadow-sm ${
-                    isViewer ? 'bg-sky-600 hover:bg-sky-700' : 'bg-indigo-600 hover:bg-indigo-700'
-                  }`}
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  {isViewer ? '返回檢視者頁面' : '返回管理員頁面'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => switchToUser(null)}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold text-white transition shadow-sm ${
+                  isViewer ? 'bg-sky-600 hover:bg-sky-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {isViewer ? '返回我的帳戶頁面' : '返回管理員頁面'}
+              </button>
             </div>
           </div>
         ) : null}

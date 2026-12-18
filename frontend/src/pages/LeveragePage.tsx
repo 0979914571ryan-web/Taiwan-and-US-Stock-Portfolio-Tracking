@@ -55,8 +55,8 @@ const isTargetRatio = (v: unknown): v is number =>
 
 export const LeveragePage: React.FC = () => {
   const queryClient = useQueryClient()
-  const { status } = useAuth()
-  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin
+  const { status, actingUser } = useAuth()
+  const isViewer = Boolean(status?.is_viewer) && !status?.is_admin && Boolean(actingUser)
   const { formatVal, refetchIntervalMs } = usePreferences()
 
   const [showGuide, setShowGuide] = useState(false)

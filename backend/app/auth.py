@@ -192,17 +192,9 @@ def get_effective_user(
     Resolve the target user whose portfolio data is being accessed.
     Admins and Viewers can pass X-Act-As-User-Id header (or act_as_user_id query param for file downloads)
     to switch to any registered user's page while preserving their session.
-    Viewers are strictly read-only and blocked from all mutating endpoints (except live quote refresh).
+    Viewers can freely read and edit their own account, but are strictly read-only when inspecting
+    another user's account (blocked from all mutating endpoints except live quote refresh).
     """
-    if current_user.is_viewer and not current_user.is_admin:
-        if request.method.upper() not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(
-            "/api/portfolio/refresh"
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="檢視者角色僅供檢視資料，無法進行新增、修改或刪除操作",
-            )
-
     target_id = x_act_as_user_id if x_act_as_user_id is not None else act_as_user_id
     if target_id is None or target_id == current_user.id:
         return current_user
@@ -211,6 +203,14 @@ def get_effective_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="僅管理員或檢視者可切換檢視其他用戶頁面",
         )
+    if current_user.is_viewer and not current_user.is_admin:
+        if request.method.upper() not in ("GET", "HEAD", "OPTIONS") and not request.url.path.endswith(
+            "/api/portfolio/refresh"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="檢視者角色檢視其他用戶時僅供唯讀，無法進行新增、修改或刪除操作",
+            )
     target = db.query(User).filter(User.id == target_id).first()
     if target is None:
         raise HTTPException(
