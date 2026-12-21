@@ -22,7 +22,14 @@ engine_kwargs = {"pool_pre_ping": True}
 if _is_sqlite:
     connect_args = {"check_same_thread": False, "timeout": 15}
 else:
-    # Recycle pooled connections every 5 minutes to stay resilient with serverless PostgreSQL (e.g. Neon)
+    # Keep connections resilient with serverless PostgreSQL (e.g. Neon scale-to-zero / idle drops)
+    connect_args = {
+        "connect_timeout": 15,
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    }
     engine_kwargs["pool_recycle"] = 300
 
 engine = create_engine(

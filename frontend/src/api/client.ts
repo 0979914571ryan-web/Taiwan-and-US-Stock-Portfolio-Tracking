@@ -74,16 +74,22 @@ interface ExtendedRequestInit extends RequestInit {
 }
 
 async function diagnoseFetchError(path: string, err: unknown, timeoutMs?: number): Promise<Error> {
+  const isUploadOrAi =
+    path.includes('/import') || path.includes('/ai-parse') || path.includes('/restore')
+
   if (err instanceof DOMException && err.name === 'AbortError') {
     const secs = timeoutMs ? Math.round(timeoutMs / 1000) : 90
-    return new Error(
-      `請求逾時（超過 ${secs} 秒未收到回應）：可能是 AI 模型解析較慢或圖片過大，建議減少單次上傳張數、裁切圖片，或改貼文字／CSV 後重試。`
-    )
+    if (isUploadOrAi) {
+      return new Error(
+        `請求逾時（超過 ${secs} 秒未收到回應）：可能是 AI 模型解析較慢或圖片過大，建議減少單次上傳張數、裁切圖片，或改貼文字／CSV 後重試。`
+      )
+    }
+    return new Error(`請求逾時（超過 ${secs} 秒未收到回應），後端可能正在喚醒或網路較慢，請稍後重試。`)
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return new Error('目前裝置沒有網路連線，請檢查網路狀態後重試。')
   }
-  // Probe /api/health briefly to distinguish "backend restarting/sleeping" from "this specific request dropped"
+  // Probe /api/health briefly to distinguish "backend restarting/sleeping", "CORS/credential rejection", and "request dropped"
   if (path !== '/api/health') {
     try {
       const ctrl = new AbortController()
@@ -91,8 +97,30 @@ async function diagnoseFetchError(path: string, err: unknown, timeoutMs?: number
       const probe = await fetch(`${API_BASE}/api/health`, { signal: ctrl.signal })
       window.clearTimeout(timer)
       if (probe.ok) {
+        if (isUploadOrAi) {
+          return new Error(
+            '與伺服器連線在處理途中中斷（後端目前正常運作）：可能是上傳檔案過大、AI 解析超時，或網路／代理中斷了連線。建議縮小圖片、減少張數或稍後重試。'
+          )
+        }
+        // Test with credentials: 'include' to detect CORS / credential mismatch specifically
+        try {
+          const ctrl2 = new AbortController()
+          const timer2 = window.setTimeout(() => ctrl2.abort(), 5000)
+          const credProbe = await fetch(`${API_BASE}/api/health`, {
+            credentials: 'include',
+            signal: ctrl2.signal,
+          })
+          window.clearTimeout(timer2)
+          if (!credProbe.ok) {
+            return new Error(`後端服務暫時異常（HTTP ${credProbe.status}），請稍後重試。`)
+          }
+        } catch {
+          return new Error(
+            '跨網域連線被瀏覽器阻擋（CORS 設定不符）：請確認 Render 後端的 CORS_ORIGINS 已包含目前網站網址，且未設為 *。'
+          )
+        }
         return new Error(
-          '與伺服器連線在處理途中中斷（後端目前正常運作）：可能是上傳檔案過大、AI 解析超時，或網路／代理中斷了連線。建議縮小圖片、減少張數或稍後重試。'
+          '與伺服器連線在處理途中中斷（可能因資料庫喚醒逾時、伺服器重啟或行動網路切換），請稍等 5 秒後再試一次。'
         )
       }
       return new Error(`後端服務暫時異常（健康檢查回傳 HTTP ${probe.status}），請稍等 10～30 秒後重試。`)
@@ -107,8 +135,12 @@ async function diagnoseFetchError(path: string, err: unknown, timeoutMs?: number
 
 async function request<T>(path: string, options: ExtendedRequestInit = {}): Promise<T> {
   const { timeoutMs, ...fetchOptions } = options
-  const token = getStoredToken()
-  const actAsId = getActAsUserId()
+  const isPublicAuth =
+    path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/register') ||
+    path.startsWith('/api/auth/setup')
+  const token = isPublicAuth ? null : getStoredToken()
+  const actAsId = isPublicAuth ? null : getActAsUserId()
   const headers = new Headers(fetchOptions.headers || {})
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`)

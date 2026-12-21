@@ -7,7 +7,9 @@ from datetime import date
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.auth import hash_password
 from app.config import get_settings
@@ -326,6 +328,27 @@ app.include_router(transactions.router)
 app.include_router(portfolio.router)
 app.include_router(paper_router.router)
 app.include_router(settings_router.router)
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+async def _db_connection_exception_handler(request: Request, exc: Exception):
+    logger.warning("Database connection error on %s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "資料庫連線暫時中斷或正在喚醒中，請稍等 5～10 秒後重試。"},
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    # Returning a JSONResponse inside FastAPI's ExceptionMiddleware ensures CORSMiddleware
+    # still attaches Access-Control-Allow-Origin headers instead of browsers reporting a fake network error.
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "伺服器處理請求時發生暫時性錯誤，請稍後重試。"},
+    )
 
 
 @app.get("/api/health")
