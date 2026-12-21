@@ -124,11 +124,47 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   updatePreferences: async () => {},
 })
 
+function isAnyMarketOpenNow(): boolean {
+  try {
+    const now = new Date()
+    const checkZone = (timeZone: string, openMin: number, closeMin: number): boolean => {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now)
+      const wd = parts.find((p) => p.type === 'weekday')?.value ?? ''
+      if (wd === 'Sat' || wd === 'Sun') return false
+      const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '0')
+      const m = Number(parts.find((p) => p.type === 'minute')?.value ?? '0')
+      const mins = (h % 24) * 60 + m
+      return mins >= openMin && mins <= closeMin
+    }
+    // TW regular session 08:55-13:40 Asia/Taipei; US regular session 09:25-16:10 America/New_York
+    return (
+      checkZone('Asia/Taipei', 8 * 60 + 55, 13 * 60 + 40) ||
+      checkZone('America/New_York', 9 * 60 + 25, 16 * 60 + 10)
+    )
+  } catch {
+    return true
+  }
+}
+
 export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { status, actingUser } = useAuth()
   const queryClient = useQueryClient()
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadLocalPrefs())
   const [saving, setSaving] = useState(false)
+  const [marketOpen, setMarketOpen] = useState<boolean>(() => isAnyMarketOpenNow())
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setMarketOpen(isAnyMarketOpenNow())
+    }, 60 * 1000)
+    return () => window.clearInterval(id)
+  }, [])
 
   // Sync preferences from backend whenever user logs in or admin switches user view
   useEffect(() => {
@@ -194,8 +230,10 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const upColorHex = prefs.colorScheme === 'tw' ? '#EF4444' : '#10B981'
   const downColorHex = prefs.colorScheme === 'tw' ? '#10B981' : '#EF4444'
+  // Pause background auto-polling when both TW and US markets are closed so leaving a tab open
+  // overnight or on weekends does not keep serverless PostgreSQL (Neon) awake unnecessarily.
   const refetchIntervalMs: number | false =
-    prefs.quoteRefreshSeconds > 0 ? prefs.quoteRefreshSeconds * 1000 : false
+    prefs.quoteRefreshSeconds > 0 && marketOpen ? prefs.quoteRefreshSeconds * 1000 : false
 
   const pnlText = useCallback(
     (val: number) => pnlTextClass(val, prefs.colorScheme),
