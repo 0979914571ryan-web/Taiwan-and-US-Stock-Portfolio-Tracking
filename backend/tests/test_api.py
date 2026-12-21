@@ -1756,6 +1756,90 @@ def test_viewer_can_edit_own_account_but_readonly_for_others(client: TestClient)
     assert client.get("/api/admin/overview", headers=viewer_headers).status_code == 403
 
 
+def test_error_responses_preserve_cors_headers_on_500_and_503(client: TestClient, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+
+    allowed_origin = main_mod._cors_origins[0] if main_mod._cors_origins else "http://localhost:5173"
+
+    # 1. Database OperationalError -> 503 JSON with CORS headers preserved
+    def _raise_db_err(*args, **kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("connection closed by peer"))
+
+    monkeypatch.setattr(auth_router_mod, "_run_with_db_retry", _raise_db_err)
+    r_503 = client.post(
+        "/api/auth/login",
+        json={"username": "any_user", "password": "password123"},
+        headers={"Origin": allowed_origin},
+    )
+    assert r_503.status_code == 503
+    assert r_503.headers.get("access-control-allow-origin") == allowed_origin
+    assert r_503.headers.get("access-control-allow-credentials") == "true"
+    assert "資料庫連線" in r_503.json()["detail"]
+
+    # 2. Unhandled Exception -> 500 JSON caught inside CORSMiddleware with CORS headers preserved
+    def _raise_unhandled(*args, **kwargs):
+        raise RuntimeError("unexpected internal failure")
+
+    monkeypatch.setattr(auth_router_mod, "_run_with_db_retry", _raise_unhandled)
+    r_500 = client.post(
+        "/api/auth/login",
+        json={"username": "any_user", "password": "password123"},
+        headers={"Origin": allowed_origin},
+    )
+    assert r_500.status_code == 500
+    assert r_500.headers.get("access-control-allow-origin") == allowed_origin
+    assert r_500.headers.get("access-control-allow-credentials") == "true"
+    assert "暫時性錯誤" in r_500.json()["detail"]
+
+
+def test_login_retries_transient_db_disconnect(client: TestClient, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+
+    r_setup = client.post("/api/auth/setup", json={"username": "retry_user", "password": "password123"})
+    assert r_setup.status_code == 201
+
+    sleep_calls: List[float] = []
+    dispose_calls: List[bool] = []
+    monkeypatch.setattr(auth_router_mod.time, "sleep", lambda sec: sleep_calls.append(sec))
+    monkeypatch.setattr(auth_router_mod.engine, "dispose", lambda: dispose_calls.append(True))
+
+    orig_query = Session.query
+    fail_budget = {"remaining": 1}
+
+    def flaky_query(self, *entities, **kwargs):
+        if fail_budget["remaining"] > 0:
+            fail_budget["remaining"] -= 1
+            raise OperationalError("SELECT users", {}, Exception("SSL connection has been closed unexpectedly"))
+        return orig_query(self, *entities, **kwargs)
+
+    monkeypatch.setattr(Session, "query", flaky_query)
+
+    # First DB query fails transiently, retry succeeds and logs in cleanly
+    r_ok = client.post("/api/auth/login", json={"username": "retry_user", "password": "password123"})
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json()["username"] == "retry_user"
+    assert len(sleep_calls) == 1
+    assert len(dispose_calls) == 1
+
+    # If DB keeps failing beyond retry limit, returns 503 with CORS headers
+    allowed_origin = main_mod._cors_origins[0] if main_mod._cors_origins else "http://localhost:5173"
+    fail_budget["remaining"] = 5
+    r_fail = client.post(
+        "/api/auth/login",
+        json={"username": "retry_user", "password": "password123"},
+        headers={"Origin": allowed_origin},
+    )
+    assert r_fail.status_code == 503
+    assert r_fail.headers.get("access-control-allow-origin") == allowed_origin
+    assert len(sleep_calls) == 2
+    assert len(dispose_calls) == 2
+
+
+
 
 
 

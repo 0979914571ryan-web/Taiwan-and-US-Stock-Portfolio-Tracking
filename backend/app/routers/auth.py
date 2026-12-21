@@ -1,6 +1,8 @@
-from typing import List, Optional
+import time
+from typing import Callable, List, Optional, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -15,7 +17,7 @@ from app.auth import (
     verify_password,
 )
 from app.config import get_settings
-from app.database import get_db
+from app.database import engine, get_db
 from app.models import Account, Transaction, User
 from app.schemas import (
     AdminUserSummary,
@@ -29,13 +31,33 @@ from app.schemas import (
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
+_T = TypeVar("_T")
+
+
+def _run_with_db_retry(db: Session, fn: Callable[[], _T], retries: int = 1, delay_sec: float = 0.6) -> _T:
+    """Retry transient DB disconnects once (common on serverless Postgres cold-start wakeups)."""
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except (OperationalError, InterfaceError):
+            if attempt >= retries:
+                raise
+            try:
+                db.rollback()
+                db.close()
+                engine.dispose()
+            except Exception:
+                pass
+            time.sleep(delay_sec)
+    return fn()
+
 
 @router.get("/status", response_model=AuthStatusResponse)
 def auth_status(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_optional_user),
 ):
-    user_count = db.query(User).count()
+    user_count = _run_with_db_retry(db, lambda: db.query(User).count())
     return AuthStatusResponse(
         needs_setup=(user_count == 0),
         authenticated=(current_user is not None),
@@ -133,7 +155,8 @@ def login(
     db: Session = Depends(get_db),
 ):
     check_rate_limit(request, scope="auth_login", max_requests=20, window_seconds=60)
-    user = db.query(User).filter(User.username == payload.username.strip()).first()
+    username = payload.username.strip()
+    user = _run_with_db_retry(db, lambda: db.query(User).filter(User.username == username).first())
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

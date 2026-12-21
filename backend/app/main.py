@@ -298,7 +298,23 @@ app = FastAPI(
 
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except (OperationalError, InterfaceError) as exc:
+        logger.warning("Database connection error on %s %s: %s", request.method, request.url.path, exc)
+        response = JSONResponse(
+            status_code=503,
+            content={"detail": "資料庫連線暫時中斷或正在喚醒中，請稍等 5～10 秒後重試。"},
+        )
+    except Exception:
+        # Handling unhandled exceptions inside this middleware (which sits INSIDE CORSMiddleware)
+        # guarantees Access-Control-Allow-Origin headers are preserved instead of Starlette's
+        # outer ServerErrorMiddleware stripping CORS and triggering fake network errors in browsers.
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "伺服器處理請求時發生暫時性錯誤，請稍後重試。"},
+        )
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
