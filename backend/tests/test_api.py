@@ -1839,6 +1839,47 @@ def test_login_retries_transient_db_disconnect(client: TestClient, monkeypatch):
     assert len(dispose_calls) == 2
 
 
+def test_neon_quota_error_fails_fast_with_clear_message_and_health_does_not_mark_activity(
+    client: TestClient, monkeypatch
+):
+    from sqlalchemy.exc import OperationalError
+    import app.main as main_mod
+    import app.routers.auth as auth_router_mod
+
+    # 1. /api/health must stay responsive and NOT mark user activity (so keepalive pings never wake Neon DB)
+    monkeypatch.setattr(main_mod, "_LAST_API_ACTIVITY_TS", 0.0)
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["status"] == "ok"
+    assert main_mod._has_recent_user_activity() is False
+
+    # 2. Neon quota exceeded fails fast (no retry sleep) and returns explicit 503 + CORS headers
+    sleep_calls: List[float] = []
+    monkeypatch.setattr(auth_router_mod.time, "sleep", lambda sec: sleep_calls.append(sec))
+
+    def _raise_quota(self, *entities, **kwargs):
+        raise OperationalError(
+            "SELECT users",
+            {},
+            Exception("ERROR:  Your account or project has exceeded the quota. Upgrade your plan to increase limits."),
+        )
+
+    monkeypatch.setattr(Session, "query", _raise_quota)
+    allowed_origin = main_mod._cors_origins[0] if main_mod._cors_origins else "http://localhost:5173"
+    r_quota = client.post(
+        "/api/auth/login",
+        json={"username": "Ryan", "password": "password123"},
+        headers={"Origin": allowed_origin},
+    )
+    assert r_quota.status_code == 503
+    assert r_quota.headers.get("access-control-allow-origin") == allowed_origin
+    assert "Neon" in r_quota.json()["detail"]
+    assert "額度上限" in r_quota.json()["detail"]
+    assert len(sleep_calls) == 0
+    assert main_mod._has_recent_user_activity() is True
+
+
+
 
 
 

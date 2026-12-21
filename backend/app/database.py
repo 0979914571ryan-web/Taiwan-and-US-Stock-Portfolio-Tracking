@@ -31,6 +31,9 @@ else:
         "keepalives_count": 5,
     }
     engine_kwargs["pool_recycle"] = 300
+    engine_kwargs["pool_size"] = 3
+    engine_kwargs["max_overflow"] = 5
+    engine_kwargs["pool_timeout"] = 15
 
 engine = create_engine(
     _db_url,

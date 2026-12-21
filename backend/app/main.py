@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import os
+import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import date
 
@@ -13,12 +15,12 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.auth import hash_password
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, get_db
 from app.models import Account, Dividend, Transaction, User
 from app.routers import accounts, admin as admin_router, auth, paper as paper_router, portfolio, settings as settings_router, transactions
 from app.services.accounting import compute_accounting_state
 from app.services.dividend_sync import sync_dividends_from_market
-from app.services.market_data import get_market_data_provider
+from app.services.market_data import get_market_data_provider, is_tw_market_open, is_us_market_open
 from app.services.portfolio_builder import (
     orm_to_account_configs,
     orm_to_dividend_records,
@@ -167,12 +169,66 @@ def _ensure_multi_user_schema() -> None:
                 raw_conn.execute(text("PRAGMA foreign_keys=ON"))
 
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED = False
+_LAST_API_ACTIVITY_TS = 0.0
+_POOL_DISPOSED_FOR_IDLE = False
+_IDLE_DB_THRESHOLD_SECONDS = 300.0  # Allow serverless Postgres (Neon) to auto-suspend when no user is active
+
+
+def _is_db_quota_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "exceeded the quota" in msg or "compute time quota" in msg or "quota" in msg and "upgrade your plan" in msg
+
+
+def _format_db_error_detail(exc: Exception) -> str:
+    if _is_db_quota_error(exc):
+        return "資料庫（Neon）已達本月免費額度上限，請前往 Neon 控制台檢查額度、升級方案或更換資料庫連線。"
+    return "資料庫連線暫時中斷或正在喚醒中，請稍等 5～10 秒後重試。"
+
+
+def _ensure_db_ready() -> None:
+    """Idempotently initialize tables, schema migrations, and optional seed user."""
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED:
+        return
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        Base.metadata.create_all(bind=engine)
+        _ensure_multi_user_schema()
+
+        if cfg.initial_username and cfg.initial_password:
+            db = SessionLocal()
+            try:
+                if db.query(User).count() == 0:
+                    db.add(
+                        User(
+                            username=cfg.initial_username.strip(),
+                            password_hash=hash_password(cfg.initial_password),
+                            is_admin=True,
+                        )
+                    )
+                    db.commit()
+            finally:
+                db.close()
+
+        _DB_INITIALIZED = True
+
+
+def _has_recent_user_activity(now_monotonic: float | None = None) -> bool:
+    if _LAST_API_ACTIVITY_TS <= 0:
+        return False
+    now = time.monotonic() if now_monotonic is None else now_monotonic
+    return (now - _LAST_API_ACTIVITY_TS) < _IDLE_DB_THRESHOLD_SECONDS
+
+
 def _refresh_active_quotes_sync() -> None:
+    symbols_with_market = []
+    seen = set()
+    today = today_taipei()
     db = SessionLocal()
     try:
-        symbols_with_market = []
-        seen = set()
-        today = today_taipei()
         for u in db.query(User).all():
             accts_orm = db.query(Account).filter(Account.user_id == u.id).all()
             if not accts_orm:
@@ -189,13 +245,19 @@ def _refresh_active_quotes_sync() -> None:
                 if lots and sym not in seen:
                     symbols_with_market.append((sym, lots[0].market))
                     seen.add(sym)
-        if symbols_with_market:
+    except Exception as exc:
+        logger.debug("Scheduled quote refresh DB read failed: %s", exc)
+        return
+    finally:
+        # Release DB connection immediately before external market-data HTTP calls
+        db.close()
+
+    if symbols_with_market:
+        try:
             provider = get_market_data_provider()
             provider.get_quotes(symbols_with_market, force_refresh=True)
-    except Exception as exc:
-        logger.debug("Scheduled quote refresh failed: %s", exc)
-    finally:
-        db.close()
+        except Exception as exc:
+            logger.debug("Scheduled quote refresh fetch failed: %s", exc)
 
 
 def _sync_dividends_sync() -> None:
@@ -212,19 +274,35 @@ def _sync_dividends_sync() -> None:
 
 
 async def _periodic_quote_loop(interval_seconds: int) -> None:
+    global _POOL_DISPOSED_FOR_IDLE
     interval = max(30, interval_seconds)
-    await asyncio.sleep(3)
     while True:
-        await asyncio.to_thread(_refresh_active_quotes_sync)
         await asyncio.sleep(interval)
+        # Never wake serverless Postgres (Neon) when no user is active or both markets are closed
+        if not _DB_INITIALIZED:
+            continue
+        if not _has_recent_user_activity():
+            if not _POOL_DISPOSED_FOR_IDLE and _LAST_API_ACTIVITY_TS > 0:
+                # Close idle DB pool sockets once per idle transition so serverless Postgres can suspend cleanly
+                _POOL_DISPOSED_FOR_IDLE = True
+                try:
+                    await asyncio.to_thread(engine.dispose)
+                except Exception:
+                    pass
+            continue
+        if not (is_tw_market_open() or is_us_market_open()):
+            continue
+        await asyncio.to_thread(_refresh_active_quotes_sync)
 
 
 async def _periodic_dividend_loop(interval_seconds: int) -> None:
     interval = max(300, interval_seconds)
-    await asyncio.sleep(15)
     while True:
-        await asyncio.to_thread(_sync_dividends_sync)
         await asyncio.sleep(interval)
+        # Only run background dividend sync while a user is actively using the app
+        if not _DB_INITIALIZED or not _has_recent_user_activity():
+            continue
+        await asyncio.to_thread(_sync_dividends_sync)
 
 
 @asynccontextmanager
@@ -247,32 +325,20 @@ async def lifespan(app: FastAPI):
             "Set a strong random 32+ char JWT_SECRET_KEY in .env before exposing externally."
         )
 
-    # Ensure database tables exist and migrate legacy single-user DB cleanly
-    Base.metadata.create_all(bind=engine)
-    _ensure_multi_user_schema()
-
-    # Optionally seed initial admin account from environment variables
-    if cfg.initial_username and cfg.initial_password:
-        db = SessionLocal()
-        try:
-            if db.query(User).count() == 0:
-                db.add(
-                    User(
-                        username=cfg.initial_username.strip(),
-                        password_hash=hash_password(cfg.initial_password),
-                        is_admin=True,
-                    )
-                )
-                db.commit()
-        finally:
-            db.close()
+    # Ensure database tables exist and migrate legacy single-user DB cleanly.
+    # If the DB is temporarily unreachable or over quota at boot, degrade gracefully so /api/health
+    # stays responsive and API requests return clear 503 messages instead of an infinite crash-loop.
+    try:
+        _ensure_db_ready()
+    except (OperationalError, InterfaceError) as exc:
+        logger.error("Database unavailable during startup (will retry on first request): %s", exc)
 
     bg_tasks = []
     if cfg.enable_background_scheduler and not os.environ.get("PYTEST_CURRENT_TEST"):
         bg_tasks.append(asyncio.create_task(_periodic_quote_loop(cfg.auto_refresh_quotes_seconds)))
         bg_tasks.append(asyncio.create_task(_periodic_dividend_loop(cfg.auto_sync_dividends_seconds)))
         logger.info(
-            "Background scheduler enabled: quotes every %ds, dividends every %ds",
+            "Background scheduler enabled (activity-gated): quotes every %ds (market hours only), dividends every %ds",
             cfg.auto_refresh_quotes_seconds,
             cfg.auto_sync_dividends_seconds,
         )
@@ -298,13 +364,25 @@ app = FastAPI(
 
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
+    global _LAST_API_ACTIVITY_TS, _POOL_DISPOSED_FOR_IDLE
+    is_health = request.url.path == "/api/health"
+    if not is_health and request.method != "OPTIONS":
+        _LAST_API_ACTIVITY_TS = time.monotonic()
+        _POOL_DISPOSED_FOR_IDLE = False
     try:
+        if (
+            not is_health
+            and request.method != "OPTIONS"
+            and not _DB_INITIALIZED
+            and get_db not in app.dependency_overrides
+        ):
+            await asyncio.to_thread(_ensure_db_ready)
         response = await call_next(request)
     except (OperationalError, InterfaceError) as exc:
         logger.warning("Database connection error on %s %s: %s", request.method, request.url.path, exc)
         response = JSONResponse(
             status_code=503,
-            content={"detail": "資料庫連線暫時中斷或正在喚醒中，請稍等 5～10 秒後重試。"},
+            content={"detail": _format_db_error_detail(exc)},
         )
     except Exception:
         # Handling unhandled exceptions inside this middleware (which sits INSIDE CORSMiddleware)
@@ -352,7 +430,7 @@ async def _db_connection_exception_handler(request: Request, exc: Exception):
     logger.warning("Database connection error on %s %s: %s", request.method, request.url.path, exc)
     return JSONResponse(
         status_code=503,
-        content={"detail": "資料庫連線暫時中斷或正在喚醒中，請稍等 5～10 秒後重試。"},
+        content={"detail": _format_db_error_detail(exc)},
     )
 
 
@@ -368,5 +446,5 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
 
 
 @app.get("/api/health")
-def health_check():
-    return {"status": "ok"}
+async def health_check():
+    return {"status": "ok", "db_initialized": _DB_INITIALIZED}

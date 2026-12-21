@@ -39,8 +39,9 @@ def _run_with_db_retry(db: Session, fn: Callable[[], _T], retries: int = 1, dela
     for attempt in range(retries + 1):
         try:
             return fn()
-        except (OperationalError, InterfaceError):
-            if attempt >= retries:
+        except (OperationalError, InterfaceError) as exc:
+            err_lower = str(exc).lower()
+            if "exceeded the quota" in err_lower or "compute time quota" in err_lower or attempt >= retries:
                 raise
             try:
                 db.rollback()

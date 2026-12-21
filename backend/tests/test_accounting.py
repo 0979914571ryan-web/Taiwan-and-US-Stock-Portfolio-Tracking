@@ -593,10 +593,12 @@ def test_resolve_effective_tw_session_date_skips_weekends_premarket_and_holidays
 def test_yfinance_provider_enriches_flat_twse_weekend_quote(monkeypatch):
     """When TWSE MIS returns price == prev_close on weekends/holidays, backfill prev_close from yfinance while keeping Chinese name."""
     from datetime import datetime
+    import app.services.market_data as market_data_mod
     from app.services.market_data import QuoteData, TwseTpexFallbackProvider, YFinanceMarketDataProvider
 
     provider = YFinanceMarketDataProvider(ttl_seconds=60)
     now = datetime(2026, 12, 5, 11, 0)
+    monkeypatch.setattr(market_data_mod, "is_tw_market_open", lambda now=None: False)
 
     monkeypatch.setattr(
         TwseTpexFallbackProvider,
