@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { useAuth } from './AuthContext'
@@ -152,18 +152,60 @@ function isAnyMarketOpenNow(): boolean {
   }
 }
 
+const USER_IDLE_PAUSE_MS = 15 * 60 * 1000 // Pause background polling after 15 min without user interaction
+
 export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { status, actingUser } = useAuth()
   const queryClient = useQueryClient()
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadLocalPrefs())
   const [saving, setSaving] = useState(false)
   const [marketOpen, setMarketOpen] = useState<boolean>(() => isAnyMarketOpenNow())
+  const [userActive, setUserActive] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  )
+  const lastInteractionRef = useRef<number>(Date.now())
 
   useEffect(() => {
+    const markActive = () => {
+      const now = Date.now()
+      if (now - lastInteractionRef.current < 5000) return
+      lastInteractionRef.current = now
+      setUserActive(true)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        lastInteractionRef.current = Date.now()
+        setUserActive(true)
+      } else {
+        setUserActive(false)
+      }
+    }
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'mousemove',
+      'touchstart',
+      'scroll',
+    ]
+    for (const ev of events) {
+      window.addEventListener(ev, markActive, { passive: true })
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     const id = window.setInterval(() => {
       setMarketOpen(isAnyMarketOpenNow())
+      const visible = typeof document === 'undefined' || document.visibilityState === 'visible'
+      const recentlyActive = Date.now() - lastInteractionRef.current < USER_IDLE_PAUSE_MS
+      setUserActive(visible && recentlyActive)
     }, 60 * 1000)
-    return () => window.clearInterval(id)
+
+    return () => {
+      window.clearInterval(id)
+      for (const ev of events) {
+        window.removeEventListener(ev, markActive)
+      }
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   // Sync preferences from backend whenever user logs in or admin switches user view
@@ -230,10 +272,12 @@ export const PreferencesProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   const upColorHex = prefs.colorScheme === 'tw' ? '#EF4444' : '#10B981'
   const downColorHex = prefs.colorScheme === 'tw' ? '#10B981' : '#EF4444'
-  // Pause background auto-polling when both TW and US markets are closed so leaving a tab open
-  // overnight or on weekends does not keep serverless PostgreSQL (Neon) awake unnecessarily.
+  // Pause background auto-polling when both TW and US markets are closed OR user has been idle >15 min
+  // (or tab hidden), so leaving a tab open overnight/weekends never keeps serverless PostgreSQL (Neon) awake.
   const refetchIntervalMs: number | false =
-    prefs.quoteRefreshSeconds > 0 && marketOpen ? prefs.quoteRefreshSeconds * 1000 : false
+    prefs.quoteRefreshSeconds > 0 && marketOpen && userActive
+      ? prefs.quoteRefreshSeconds * 1000
+      : false
 
   const pnlText = useCallback(
     (val: number) => pnlTextClass(val, prefs.colorScheme),

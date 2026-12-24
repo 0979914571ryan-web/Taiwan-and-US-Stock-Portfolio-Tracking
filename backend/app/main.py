@@ -172,8 +172,11 @@ def _ensure_multi_user_schema() -> None:
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
 _LAST_API_ACTIVITY_TS = 0.0
-_POOL_DISPOSED_FOR_IDLE = False
+_LAST_DB_TOUCH_TS = 0.0
+_POOL_DIRTY = False
 _IDLE_DB_THRESHOLD_SECONDS = 300.0  # Allow serverless Postgres (Neon) to auto-suspend when no user is active
+_ACTIVE_SYMBOLS_CACHE_TTL = 900.0  # 15 minutes in-memory symbol list cache to avoid repeating DB scans
+_ACTIVE_SYMBOLS_CACHE: tuple[float, list[tuple[str, str]]] = (0.0, [])
 
 
 def _is_db_quota_error(exc: Exception) -> bool:
@@ -189,7 +192,7 @@ def _format_db_error_detail(exc: Exception) -> str:
 
 def _ensure_db_ready() -> None:
     """Idempotently initialize tables, schema migrations, and optional seed user."""
-    global _DB_INITIALIZED
+    global _DB_INITIALIZED, _POOL_DIRTY, _LAST_DB_TOUCH_TS
     if _DB_INITIALIZED:
         return
     with _DB_INIT_LOCK:
@@ -214,6 +217,8 @@ def _ensure_db_ready() -> None:
                 db.close()
 
         _DB_INITIALIZED = True
+        _POOL_DIRTY = True
+        _LAST_DB_TOUCH_TS = time.monotonic()
 
 
 def _has_recent_user_activity(now_monotonic: float | None = None) -> bool:
@@ -224,33 +229,42 @@ def _has_recent_user_activity(now_monotonic: float | None = None) -> bool:
 
 
 def _refresh_active_quotes_sync() -> None:
-    symbols_with_market = []
-    seen = set()
-    today = today_taipei()
-    db = SessionLocal()
-    try:
-        for u in db.query(User).all():
-            accts_orm = db.query(Account).filter(Account.user_id == u.id).all()
-            if not accts_orm:
-                continue
-            acct_ids = [a.id for a in accts_orm]
-            txs = orm_to_tx_records(db.query(Transaction).filter(Transaction.account_id.in_(acct_ids)).all())
-            if not txs:
-                continue
-            divs = orm_to_dividend_records(db.query(Dividend).filter(Dividend.account_id.in_(acct_ids)).all())
-            state = compute_accounting_state(
-                orm_to_account_configs(accts_orm), txs, divs, as_of_date=today, strict=False
-            )
-            for (_, sym, _), lots in state.lots.items():
-                if lots and sym not in seen:
-                    symbols_with_market.append((sym, lots[0].market))
-                    seen.add(sym)
-    except Exception as exc:
-        logger.debug("Scheduled quote refresh DB read failed: %s", exc)
-        return
-    finally:
-        # Release DB connection immediately before external market-data HTTP calls
-        db.close()
+    global _ACTIVE_SYMBOLS_CACHE, _POOL_DIRTY, _LAST_DB_TOUCH_TS
+    now_mono = time.monotonic()
+    cached_ts, cached_symbols = _ACTIVE_SYMBOLS_CACHE
+    if cached_ts > 0 and (now_mono - cached_ts) < _ACTIVE_SYMBOLS_CACHE_TTL:
+        symbols_with_market = list(cached_symbols)
+    else:
+        symbols_with_market = []
+        seen = set()
+        today = today_taipei()
+        db = SessionLocal()
+        try:
+            for u in db.query(User).all():
+                accts_orm = db.query(Account).filter(Account.user_id == u.id).all()
+                if not accts_orm:
+                    continue
+                acct_ids = [a.id for a in accts_orm]
+                txs = orm_to_tx_records(db.query(Transaction).filter(Transaction.account_id.in_(acct_ids)).all())
+                if not txs:
+                    continue
+                divs = orm_to_dividend_records(db.query(Dividend).filter(Dividend.account_id.in_(acct_ids)).all())
+                state = compute_accounting_state(
+                    orm_to_account_configs(accts_orm), txs, divs, as_of_date=today, strict=False
+                )
+                for (_, sym, _), lots in state.lots.items():
+                    if lots and sym not in seen:
+                        symbols_with_market.append((sym, lots[0].market))
+                        seen.add(sym)
+            _ACTIVE_SYMBOLS_CACHE = (now_mono, list(symbols_with_market))
+            _POOL_DIRTY = True
+            _LAST_DB_TOUCH_TS = now_mono
+        except Exception as exc:
+            logger.debug("Scheduled quote refresh DB read failed: %s", exc)
+            return
+        finally:
+            # Release DB connection immediately before external market-data HTTP calls
+            db.close()
 
     if symbols_with_market:
         try:
@@ -261,34 +275,44 @@ def _refresh_active_quotes_sync() -> None:
 
 
 def _sync_dividends_sync() -> None:
+    global _POOL_DIRTY, _LAST_DB_TOUCH_TS
     db = SessionLocal()
     try:
         if db.query(Transaction).count() == 0:
             return
         provider = get_market_data_provider()
         sync_dividends_from_market(db, provider)
+        _POOL_DIRTY = True
+        _LAST_DB_TOUCH_TS = time.monotonic()
     except Exception as exc:
         logger.debug("Scheduled dividend sync failed: %s", exc)
     finally:
         db.close()
 
 
+async def _idle_db_pool_reaper_loop() -> None:
+    """Close idle DB pool sockets after inactivity so serverless Postgres (Neon) always auto-suspends."""
+    global _POOL_DIRTY
+    while True:
+        await asyncio.sleep(60)
+        if not _POOL_DIRTY:
+            continue
+        last_touch = max(_LAST_API_ACTIVITY_TS, _LAST_DB_TOUCH_TS)
+        if last_touch > 0 and (time.monotonic() - last_touch) >= _IDLE_DB_THRESHOLD_SECONDS:
+            _POOL_DIRTY = False
+            try:
+                await asyncio.to_thread(engine.dispose)
+                logger.info("Disposed idle DB connection pool so serverless Postgres can suspend cleanly.")
+            except Exception:
+                pass
+
+
 async def _periodic_quote_loop(interval_seconds: int) -> None:
-    global _POOL_DISPOSED_FOR_IDLE
     interval = max(30, interval_seconds)
     while True:
         await asyncio.sleep(interval)
         # Never wake serverless Postgres (Neon) when no user is active or both markets are closed
-        if not _DB_INITIALIZED:
-            continue
-        if not _has_recent_user_activity():
-            if not _POOL_DISPOSED_FOR_IDLE and _LAST_API_ACTIVITY_TS > 0:
-                # Close idle DB pool sockets once per idle transition so serverless Postgres can suspend cleanly
-                _POOL_DISPOSED_FOR_IDLE = True
-                try:
-                    await asyncio.to_thread(engine.dispose)
-                except Exception:
-                    pass
+        if not _DB_INITIALIZED or not _has_recent_user_activity():
             continue
         if not (is_tw_market_open() or is_us_market_open()):
             continue
@@ -334,14 +358,17 @@ async def lifespan(app: FastAPI):
         logger.error("Database unavailable during startup (will retry on first request): %s", exc)
 
     bg_tasks = []
-    if cfg.enable_background_scheduler and not os.environ.get("PYTEST_CURRENT_TEST"):
-        bg_tasks.append(asyncio.create_task(_periodic_quote_loop(cfg.auto_refresh_quotes_seconds)))
-        bg_tasks.append(asyncio.create_task(_periodic_dividend_loop(cfg.auto_sync_dividends_seconds)))
-        logger.info(
-            "Background scheduler enabled (activity-gated): quotes every %ds (market hours only), dividends every %ds",
-            cfg.auto_refresh_quotes_seconds,
-            cfg.auto_sync_dividends_seconds,
-        )
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        # Always run the lightweight idle DB pool reaper so startup/idle connections never keep Neon awake
+        bg_tasks.append(asyncio.create_task(_idle_db_pool_reaper_loop()))
+        if cfg.enable_background_scheduler:
+            bg_tasks.append(asyncio.create_task(_periodic_quote_loop(cfg.auto_refresh_quotes_seconds)))
+            bg_tasks.append(asyncio.create_task(_periodic_dividend_loop(cfg.auto_sync_dividends_seconds)))
+            logger.info(
+                "Background scheduler enabled (activity-gated): quotes every %ds (market hours only), dividends every %ds",
+                cfg.auto_refresh_quotes_seconds,
+                cfg.auto_sync_dividends_seconds,
+            )
 
     try:
         yield
@@ -364,20 +391,19 @@ app = FastAPI(
 
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
-    global _LAST_API_ACTIVITY_TS, _POOL_DISPOSED_FOR_IDLE
-    is_health = request.url.path == "/api/health"
-    if not is_health and request.method != "OPTIONS":
-        _LAST_API_ACTIVITY_TS = time.monotonic()
-        _POOL_DISPOSED_FOR_IDLE = False
+    global _LAST_API_ACTIVITY_TS, _LAST_DB_TOUCH_TS, _POOL_DIRTY
+    is_api_route = request.url.path.startswith("/api/") and request.url.path != "/api/health"
+    is_real_api_call = is_api_route and request.method != "OPTIONS"
     try:
-        if (
-            not is_health
-            and request.method != "OPTIONS"
-            and not _DB_INITIALIZED
-            and get_db not in app.dependency_overrides
-        ):
-            await asyncio.to_thread(_ensure_db_ready)
+        if is_real_api_call:
+            _POOL_DIRTY = True
+            _LAST_DB_TOUCH_TS = time.monotonic()
+            if not _DB_INITIALIZED and get_db not in app.dependency_overrides:
+                await asyncio.to_thread(_ensure_db_ready)
         response = await call_next(request)
+        # Only count genuine successful API responses (not 401/404 bot probes) as user activity
+        if is_real_api_call and response.status_code < 400:
+            _LAST_API_ACTIVITY_TS = time.monotonic()
     except (OperationalError, InterfaceError) as exc:
         logger.warning("Database connection error on %s %s: %s", request.method, request.url.path, exc)
         response = JSONResponse(

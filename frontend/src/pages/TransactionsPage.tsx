@@ -22,7 +22,7 @@ export const TransactionsPage: React.FC = () => {
   const queryClient = useQueryClient()
   const { status, actingUser } = useAuth()
   const isViewer = Boolean(status?.is_viewer) && !status?.is_admin && Boolean(actingUser)
-  const { pnlText, refetchIntervalMs } = usePreferences()
+  const { pnlText } = usePreferences()
   const [subTab, setSubTab] = useState<'transactions' | 'dividends'>('transactions')
   const [typeFilter, setTypeFilter] = useState<string>('')
   const [accountFilter, setAccountFilter] = useState<string>('')
@@ -67,16 +67,16 @@ export const TransactionsPage: React.FC = () => {
         tx_type: typeFilter || undefined,
         account_id: accountFilter ? Number(accountFilter) : undefined,
       }),
-    staleTime: 30 * 1000,
-    refetchInterval: refetchIntervalMs,
+    staleTime: 60 * 1000,
+    refetchInterval: false,
     refetchOnWindowFocus: true,
   })
 
   const { data: dividends = [], isLoading: divLoading } = useQuery({
     queryKey: ['dividends'],
     queryFn: () => api.listDividends(),
-    staleTime: 30 * 1000,
-    refetchInterval: refetchIntervalMs,
+    staleTime: 60 * 1000,
+    refetchInterval: false,
     refetchOnWindowFocus: true,
   })
 

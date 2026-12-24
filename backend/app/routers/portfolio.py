@@ -58,7 +58,7 @@ from app.services.tw_calendar import load_tw_non_trading_dates
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
-_AUTO_DIV_SYNC_TTL = 600.0  # 10 minutes per user
+_AUTO_DIV_SYNC_TTL = 3600.0  # 1 hour per user (avoid repeated DB dividend reconciliations on live polls)
 
 # Full-range ("ALL") computed history cache: (user_id, fingerprint) -> (ts, full_history, effective_end_date, first_date)
 _FULL_HISTORY_CACHE: Dict[Tuple[int, str], Tuple[float, HistoryResponse, date, date]] = {}

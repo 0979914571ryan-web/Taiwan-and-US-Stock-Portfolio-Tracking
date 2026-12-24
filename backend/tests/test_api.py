@@ -1846,14 +1846,28 @@ def test_neon_quota_error_fails_fast_with_clear_message_and_health_does_not_mark
     import app.main as main_mod
     import app.routers.auth as auth_router_mod
 
-    # 1. /api/health must stay responsive and NOT mark user activity (so keepalive pings never wake Neon DB)
+    # 1. /api/health and non-API 404 bot probes must NOT mark user activity (so keepalive/bots never wake Neon DB)
     monkeypatch.setattr(main_mod, "_LAST_API_ACTIVITY_TS", 0.0)
     r_health = client.get("/api/health")
     assert r_health.status_code == 200
     assert r_health.json()["status"] == "ok"
     assert main_mod._has_recent_user_activity() is False
 
-    # 2. Neon quota exceeded fails fast (no retry sleep) and returns explicit 503 + CORS headers
+    r_bot = client.get("/wp-login.php")
+    assert r_bot.status_code == 404
+    assert main_mod._has_recent_user_activity() is False
+
+    r_unauth = client.get("/api/portfolio/summary")
+    assert r_unauth.status_code == 401
+    assert main_mod._has_recent_user_activity() is False
+
+    # 2. Genuine successful /api/* response DOES mark user activity
+    r_status = client.get("/api/auth/status")
+    assert r_status.status_code == 200
+    assert main_mod._has_recent_user_activity() is True
+
+    # 3. Neon quota exceeded fails fast (no retry sleep), returns explicit 503 + CORS headers, and does NOT mark activity
+    monkeypatch.setattr(main_mod, "_LAST_API_ACTIVITY_TS", 0.0)
     sleep_calls: List[float] = []
     monkeypatch.setattr(auth_router_mod.time, "sleep", lambda sec: sleep_calls.append(sec))
 
@@ -1876,7 +1890,7 @@ def test_neon_quota_error_fails_fast_with_clear_message_and_health_does_not_mark
     assert "Neon" in r_quota.json()["detail"]
     assert "額度上限" in r_quota.json()["detail"]
     assert len(sleep_calls) == 0
-    assert main_mod._has_recent_user_activity() is True
+    assert main_mod._has_recent_user_activity() is False
 
 
 

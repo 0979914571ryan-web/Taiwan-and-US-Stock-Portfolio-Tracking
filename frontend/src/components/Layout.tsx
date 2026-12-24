@@ -65,8 +65,8 @@ export const Layout: React.FC = () => {
     queryKey: ['admin-users'],
     queryFn: () => api.listUsers(),
     enabled: canSwitchUser,
-    staleTime: 30 * 1000,
-    refetchInterval: 60 * 1000,
+    staleTime: 5 * 60 * 1000,
+    refetchInterval: false,
     refetchOnWindowFocus: true,
   })
 

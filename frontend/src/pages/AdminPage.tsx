@@ -52,7 +52,7 @@ export const AdminPage: React.FC = () => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { status, actingUser, switchToUser } = useAuth()
-  const { pnlText, pnlBadge, formatVal } = usePreferences()
+  const { pnlText, pnlBadge, formatVal, refetchIntervalMs } = usePreferences()
 
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('ALL')
@@ -81,8 +81,8 @@ export const AdminPage: React.FC = () => {
   const { data: overview, isLoading, error } = useQuery({
     queryKey: ['admin-overview'],
     queryFn: () => api.adminOverview(false),
-    staleTime: 30 * 1000,
-    refetchInterval: 60 * 1000,
+    staleTime: 60 * 1000,
+    refetchInterval: refetchIntervalMs ? Math.max(60 * 1000, refetchIntervalMs) : false,
     refetchOnWindowFocus: true,
   })
 
